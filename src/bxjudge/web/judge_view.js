@@ -110,14 +110,95 @@ function details(d){
  const cur=document.querySelector(`#round-list button[data-key="${CSS.escape(d.key)}"]`),list=$('round-list');if(cur)list.scrollTo({left:cur.offsetLeft-list.offsetLeft-8,behavior:'auto'});
 }
 
+function polyCentroid(pts){
+ if(!pts||!pts.length)return [0,0];
+ let sx=0,sy=0;for(const [x,y] of pts){sx+=x;sy+=y;}
+ return [sx/pts.length,sy/pts.length];
+}
+
+function canonicalMaskZones(w,h){
+ const s=Math.min(w,h)/720,tx=x=>+(w/2+(x-640)*s).toFixed(1),ty=y=>+(h/2+(y-360)*s).toFixed(1);
+ const map=pts=>pts.map(([x,y])=>[tx(x),ty(y)]);
+ const bowl=[];for(let i=0;i<48;i++){const a=(i/48)*Math.PI*2;bowl.push([tx(640+214*Math.cos(a)),ty(323+214*Math.sin(a))]);}
+ return {
+  calibrated:false,
+  stadium:map([[376,58],[904,58],[942,96],[942,624],[904,662],[376,662],[338,624],[338,96]]),
+  battle_area:bowl,
+  over_left:map([[370,446],[456,512],[422,630],[396,630],[370,602]]),
+  over_right:map([[910,446],[824,512],[858,630],[884,630],[910,602]]),
+  xtreme:map([[496,556],[566,576],[714,576],[784,556],[812,640],[468,640]]),
+  dividers:[map([[464,512],[494,524],[456,646],[422,646]]),map([[816,512],[786,524],[824,646],[858,646]])],
+ };
+}
+
+function buildRailRingPath(bowlPts,cx,cy,notchAngle){
+ const samples=72,outer=[],inner=[];
+ const norm=a=>{let d=a-notchAngle;while(d>Math.PI)d-=Math.PI*2;while(d<-Math.PI)d+=Math.PI*2;return Math.abs(d);};
+ const radiusAt=ang=>{
+  let best=0,bestDiff=9;
+  for(const [px,py] of bowlPts){
+   const pa=Math.atan2(py-cy,px-cx);
+   let diff=Math.abs(pa-ang);if(diff>Math.PI)diff=Math.PI*2-diff;
+   if(diff<bestDiff){bestDiff=diff;best=Math.hypot(px-cx,py-cy);}
+  }
+  return best||180;
+ };
+ for(let i=0;i<samples;i++){
+  const ang=(i/samples)*Math.PI*2,r=radiusAt(ang),da=norm(ang);
+  let kIn=1.01,kOut=1.115;
+  if(da<0.15){kIn=0.81;kOut=0.915;}
+  else if(da<0.27){const t=(da-0.15)/0.12;kIn=0.81+0.20*t;kOut=0.915+0.20*t;}
+  outer.push(`${(cx+r*kOut*Math.cos(ang)).toFixed(1)},${(cy+r*kOut*Math.sin(ang)).toFixed(1)}`);
+  inner.push(`${(cx+r*kIn*Math.cos(ang)).toFixed(1)},${(cy+r*kIn*Math.sin(ang)).toFixed(1)}`);
+ }
+ inner.reverse();
+ return `M ${outer.join(' L ')} Z M ${inner.join(' L ')} Z`;
+}
+
+function renderRefMask(g,d){
+ const [w,h]=d.coordinate_size;
+ const z=(d.geometry&&d.geometry.zones&&d.geometry.zones.battle_area)?{calibrated:true,...d.geometry.zones}:canonicalMaskZones(w,h);
+ const toPath=pts=>pts.map(([x,y],i)=>`${i?'L':'M'}${x},${y}`).join(' ')+' Z';
+ if(z.stadium){
+  el('path',{d:`M0,0 H${w} V${h} H0 Z ${toPath(z.stadium)}`,class:'ref-mask-cutout'},g);
+  el('polygon',{points:z.stadium.map(p=>p.join(',')).join(' '),class:'ref-mask-shell'},g);
+ }
+ if(z.battle_area)el('polygon',{points:z.battle_area.map(p=>p.join(',')).join(' '),class:'ref-mask-bowl'},g);
+ for(const k of ['over_left','over_right'])if(z[k])el('polygon',{points:z[k].map(p=>p.join(',')).join(' '),class:'ref-mask-over'},g);
+ if(z.xtreme)el('polygon',{points:z.xtreme.map(p=>p.join(',')).join(' '),class:'ref-mask-xtreme'},g);
+ for(const div of (z.dividers||[]))el('polygon',{points:div.map(p=>p.join(',')).join(' '),class:'ref-mask-divider'},g);
+ const [bx,by]=polyCentroid(z.battle_area);
+ const [xx,xy]=z.xtreme?polyCentroid(z.xtreme):[bx,by+200];
+ const notchAngle=Math.atan2(by-xy,bx-xx);
+ if(z.battle_area&&z.battle_area.length>=6){
+  el('path',{d:buildRailRingPath(z.battle_area,bx,by,notchAngle),class:'ref-mask-rail'},g);
+ }
+ const br=Math.max(16,Math.round(Math.min(w,h)*0.032));
+ const badge=(pt,num)=>{
+  if(!pt)return;
+  const bg=el('g',{class:'ref-mask-badge'},g);
+  el('circle',{cx:pt[0].toFixed(1),cy:pt[1].toFixed(1),r:br},bg);
+  const tx=el('text',{x:pt[0].toFixed(1),y:pt[1].toFixed(1)},bg);
+  tx.style.fontSize=`${Math.round(br*1.15)}px`;tx.textContent=num;
+ };
+ badge([bx,by],'1');
+ if(z.over_left)badge(polyCentroid(z.over_left),'2');
+ if(z.over_right)badge(polyCentroid(z.over_right),'2');
+ if(z.xtreme)badge([xx,xy],'3');
+ const cap=el('text',{x:w-14,y:h-12,class:'ref-mask-caption'},g);
+ cap.textContent=z.calibrated?'參考圖遮罩（依發射參照幾何投射，非逐格對位）':'參考圖遮罩（標準正射示意，本回合無可用場地幾何）';
+}
+
 function setupOverlay(d){
  const svg=$('overlay');svg.innerHTML='';
  const [w,h]=d.coordinate_size;svg.setAttribute('viewBox',`0 0 ${w} ${h}`);svg.setAttribute('preserveAspectRatio','xMidYMid meet');
  const defs=el('defs',{},svg);
  const pat=el('pattern',{id:'hatch',width:'8',height:'8',patternUnits:'userSpaceOnUse',patternTransform:'rotate(45)'},defs);
- el('rect',{width:'8',height:'8',fill:'rgba(107,119,139,.10)'},pat);el('line',{x1:'0',y1:'0',x2:'0',y2:'8',stroke:'rgba(160,172,190,.45)','stroke-width':'2'},pat);
+ el('rect',{width:'8',height:'8',fill:'rgba(241,230,210,.08)'},pat);el('line',{x1:'0',y1:'0',x2:'0',y2:'8',stroke:'rgba(201,191,168,.42)','stroke-width':'2'},pat);
  const f=el('filter',{id:'glow',x:'-40%',y:'-40%',width:'180%',height:'180%'},defs);
  el('feGaussianBlur',{stdDeviation:'5',result:'b'},f);const m=el('feMerge',{},f);el('feMergeNode',{in:'b'},m);el('feMergeNode',{in:'SourceGraphic'},m);
+ const mask=el('g',{id:'g-ref-mask'},svg);
+ renderRefMask(mask,d);
  const zones=el('g',{id:'g-zones'},svg);
  for(const [name,pts] of Object.entries(d.geometry.zones||{}))el('polygon',{points:pts.map(p=>p.join(',')).join(' '),class:`ov-zone ${name}`},zones);
  el('g',{id:'g-trails'},svg);el('g',{id:'g-boxes'},svg);
@@ -147,7 +228,8 @@ function draw(){
  if(!data)return;
  const d=data,t=$('video').currentTime-(d.media_offset||0);
  $('clock').textContent=`${t.toFixed(2)}s · f${Math.round(t*d.fps)}`;
- const trails=$('g-trails'),boxes=$('g-boxes');trails.innerHTML='';boxes.innerHTML='';
+ const trails=$('g-trails'),boxes=$('g-boxes'),refMask=$('g-ref-mask'),maskToggle=$('show-ref-mask');trails.innerHTML='';boxes.innerHTML='';
+ if(refMask)refMask.style.display=(!maskToggle||maskToggle.checked)?'':'none';
  $('g-zones').style.display=$('show-zones').checked&&d.geometry.status==='launch_reference'&&Math.round(t*d.fps)===d.geometry.sample_frame?'':'none';
  if($('show-trails').checked)for(const seg of trailSegments(d.tracks,t)){
   if(seg.points.length>1)el('polyline',{points:seg.points.map(p=>`${p[1]},${p[2]}`).join(' '),class:`ov-trail ${seg.side||'unknown'}`},trails);
@@ -178,27 +260,50 @@ function draw(){
 function loop(){draw();if(!$('video').paused)raf=requestAnimationFrame(loop);}
 
 function setupVideo(d){
- const v=$('video'),empty=$('video-empty');
+ const v=$('video'),empty=$('video-empty'),msg=$('video-empty-msg')||empty;
  cancelAnimationFrame(raf);
  const off=d.media_offset||0,start=Math.max(0,(d.t_launch??0)+off-1);
  empty.hidden=true;
- if(!d.src){v.removeAttribute('src');v.load();empty.hidden=false;empty.textContent='找不到原影片（不在本次 run 的 videos.json 允許清單）';draw();return;}
+ if(!d.src){v.removeAttribute('src');v.load();empty.hidden=false;msg.textContent='未附原影片（不在本次 run 的 videos.json 允許清單）';draw();return;}
  if(v.getAttribute('src')!==d.src){v.src=d.src;}
  const seek=()=>{v.currentTime=start;draw();};
  if(v.readyState>=1)seek();else v.addEventListener('loadedmetadata',seek,{once:true});
- v.onerror=()=>{empty.hidden=false;empty.textContent='原影片無法載入；疊加資料仍可在暫停時檢視。';};
+ v.onerror=()=>{empty.hidden=false;msg.textContent='原影片無法載入；疊加資料仍可在暫停時檢視。';};
 }
+
+let activeRun=null;
+function apiPath(rel){return activeRun?`/api/dispatch/runs/${encodeURIComponent(activeRun)}/${rel}`:rel;}
 
 async function select(key){
  if(!index.rounds.some(r=>r.key===key))key=index.rounds[0]?.key;
  if(!key)return;
- if(!cache.has(key))cache.set(key,await getJSON(`data/${encodeURIComponent(key)}.json`));
- data=cache.get(key);
+ const cacheKey=`${activeRun||''}:${key}`;
+ if(!cache.has(cacheKey))cache.set(cacheKey,await getJSON(apiPath(`data/${encodeURIComponent(key)}.json`)));
+ data=cache.get(cacheKey);
  details(data);flow(data);setupOverlay(data);setupVideo(data);
 }
 
+async function initRuns(){
+ const requested=new URLSearchParams(location.search).get('run');
+ try{
+  const out=await getJSON('/api/dispatch/runs');
+  const runs=out.runs||[];
+  if(!runs.length){if(requested)activeRun=requested;return;}
+  activeRun=runs.some(r=>r.id===requested)?requested:(requested||out.active||runs[0].id);
+  const block=$('run-switcher-block'),sel=$('run-select');
+  if(block&&sel){
+   sel.innerHTML=runs.map(r=>`<option value="${esc(r.id)}"${r.id===activeRun?' selected':''}>${esc(r.label)} · ${r.review_count}/${r.round_count} 待覆核</option>`).join('');
+   block.hidden=false;
+   sel.addEventListener('change',()=>{
+    const u=new URL(location.href);u.searchParams.set('run',sel.value);u.hash='';location.href=u.href;
+   });
+  }
+ }catch{if(requested)activeRun=requested;}
+}
+
 async function main(){
- try{index=await getJSON('index.json');}catch(e){$('round-title').textContent='無法讀取回合資料：'+e.message;return;}
+ await initRuns();
+ try{index=await getJSON(apiPath('index.json'));}catch(e){$('round-title').textContent='無法讀取回合資料：'+e.message;return;}
  if(!index.rounds.length){$('round-title').textContent='這個 run 沒有回合';return;}
  renderList();
  const v=$('video');
@@ -209,7 +314,7 @@ async function main(){
  v.addEventListener('timeupdate',()=>{if(data&&data.t_end!=null&&v.currentTime-(data.media_offset||0)>data.t_end+1.5&&!v.paused)v.pause();});
  $('to-launch').addEventListener('click',()=>{if(data)v.currentTime=Math.max(0,(data.t_launch??0)+(data.media_offset||0)-0.2);});
  $('to-end').addEventListener('click',()=>{if(data)v.currentTime=Math.max(0,(data.t_end??0)+(data.media_offset||0)-0.2);});
- for(const id of ['show-candidates','show-zones','show-trails'])$(id).addEventListener('change',draw);
+ for(const id of ['show-ref-mask','show-candidates','show-zones','show-trails'])$(id)?.addEventListener('change',draw);
  document.addEventListener('bxfx',()=>{if(data)flow(data);});
  window.addEventListener('hashchange',()=>select(decodeURIComponent(location.hash.slice(1))));
  await select(decodeURIComponent(location.hash.slice(1)));

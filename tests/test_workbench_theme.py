@@ -137,3 +137,26 @@ def test_restyle_refuses_mismatched_manifest_and_foreign_judge_dir(tmp_path):
         wr.restyle(site2, run2, {}, 0.7)
     with pytest.raises(ValueError, match="separate"):
         wr.restyle(run2 / "x", run2, {}, 0.7)
+
+
+def test_theme_uses_ourspace_night_festival_palette():
+    css = (wr.WEB / "bx_theme.css").read_text(encoding="utf-8")
+    for token in (
+        "--night:#14213a",
+        "--night-2:#1d2f4f",
+        "--night-3:#0f1a2e",
+        "--paper:#f1e6d2",
+        "--shu:#c23a2e",
+        "--gold-brand:#d9a441",
+        "--gold-text:#e9b95a",
+    ):
+        assert token in css
+    dispatch_html = wt.render_dispatch_page()
+    assert 'href="dispatch.css"' in dispatch_html and 'src="dispatch.js"' in dispatch_html
+    assert 'aria-current=page>選片推論' in dispatch_html
+    ref_svg = wt.stadium_reference_svg(show_badges=True)
+    assert "#6ee05a" in ref_svg and ">1<" in ref_svg and ">2<" in ref_svg and ">3<" in ref_svg
+    judge_html = wt.render_judge_page()
+    assert 'id="video-empty-msg"' in judge_html and 'class="stadium-ref"' in judge_html
+    assert 'id="show-ref-mask"' in judge_html
+

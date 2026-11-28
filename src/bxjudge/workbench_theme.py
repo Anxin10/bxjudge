@@ -8,6 +8,7 @@ import re
 
 NAV = (
     ("/", "總覽", "home"),
+    ("/dispatch/", "選片推論", "dispatch"),
     ("/judge/", "回合裁判", "judge"),
     ("/reid-review/", "斷點核對", "reid-review"),
     ("/reid-challenge/", "挑戰核對", "reid-challenge"),
@@ -92,21 +93,99 @@ def render_reid_page(manifest: dict, digest: str) -> str:
                 status=status, head='<link rel="stylesheet" href="reid_review.css">')
 
 
+def stadium_reference_svg(
+    *, show_badges: bool = True, backdrop: bool = False, view_box: str = "0 0 1280 720"
+) -> str:
+    """Top-down Beyblade X Xtreme Stadium reference diagram in canonical 1280x720 stage coords.
+
+    Geometry matches the official orthographic diagram: chamfered square shell (x=338..942,
+    y=58..662), green Xtreme gear rail (cx=640, cy=323, r_out=243, r_in=220) with the top
+    U-shaped Xtreme Dash detour notch, (1) central battle bowl, (2) bottom-left/right Over
+    pockets separated by angled white divider bridges, and (3) bottom-center Xtreme pocket.
+    """
+    bg_opacity = "0.42" if backdrop else "1"
+    # Outer green rail arc from right of notch (x=706,y=102) clockwise around to left (x=574,y=102),
+    # joined with the top U-shaped notch and inner circular arc (even-odd / closed ring).
+    rail_path = (
+        "M 574 90 L 598 90 L 617 136 L 663 136 L 682 90 L 706 90 "
+        "A 243 243 0 1 1 574 90 Z "
+        "M 588 113 A 220 220 0 1 0 692 113 "
+        "L 675 156 L 605 156 L 588 113 Z"
+    )
+    badges = ""
+    if show_badges:
+        badges = (
+            '<g font-family="Noto Sans TC, system-ui, sans-serif" font-weight="900" text-anchor="middle">'
+            '<circle cx="640" cy="330" r="34" fill="#f1e6d2" stroke="#c23a2e" stroke-width="5"/>'
+            '<text x="640" y="344" font-size="40" fill="#c23a2e">1</text>'
+            '<circle cx="418" cy="534" r="30" fill="#f1e6d2" stroke="#c23a2e" stroke-width="5"/>'
+            '<text x="418" y="547" font-size="35" fill="#c23a2e">2</text>'
+            '<circle cx="862" cy="534" r="30" fill="#f1e6d2" stroke="#c23a2e" stroke-width="5"/>'
+            '<text x="862" y="547" font-size="35" fill="#c23a2e">2</text>'
+            '<circle cx="640" cy="618" r="30" fill="#f1e6d2" stroke="#c23a2e" stroke-width="5"/>'
+            '<text x="640" y="631" font-size="35" fill="#c23a2e">3</text>'
+            "</g>"
+        )
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{esc(view_box)}" '
+        f'preserveAspectRatio="xMidYMid meet" class="stadium-ref-svg" opacity="{bg_opacity}">'
+        '<rect width="1280" height="720" fill="#0f1a2e"/>'
+        # Outer chamfered stadium housing
+        '<polygon points="376,58 904,58 942,96 942,624 904,662 376,662 338,624 338,96" '
+        'fill="#1d2f4f" stroke="rgba(241,230,210,0.42)" stroke-width="3"/>'
+        '<polygon points="392,74 888,74 924,110 924,610 888,646 392,646 356,610 356,110" '
+        'fill="#23375c" stroke="rgba(241,230,210,0.2)" stroke-width="1.5"/>'
+        # Lower pocket tray shading
+        '<polygon points="356,418 468,504 560,566 720,566 812,504 924,418 924,610 888,646 392,646 356,610" '
+        'fill="#16243f" stroke="rgba(241,230,210,0.22)" stroke-width="1.5"/>'
+        # (2) Over Left & Over Right pockets
+        '<polygon points="370,446 456,512 422,630 396,630 370,602" '
+        'fill="rgba(233,163,160,0.16)" stroke="rgba(233,163,160,0.55)" stroke-width="2"/>'
+        '<polygon points="910,446 824,512 858,630 884,630 910,602" '
+        'fill="rgba(233,163,160,0.16)" stroke="rgba(233,163,160,0.55)" stroke-width="2"/>'
+        # (3) Xtreme central pocket
+        '<polygon points="496,556 566,576 714,576 784,556 812,640 468,640" '
+        'fill="rgba(217,164,65,0.18)" stroke="rgba(233,185,90,0.6)" stroke-width="2"/>'
+        # Angled white divider walls between Over (2) and Xtreme (3)
+        '<polygon points="464,512 494,524 456,646 422,646" fill="#f1e6d2" opacity="0.88" stroke="#14213a" stroke-width="1.5"/>'
+        '<polygon points="816,512 786,524 824,646 858,646" fill="#f1e6d2" opacity="0.88" stroke="#14213a" stroke-width="1.5"/>'
+        # (1) Central circular battle bowl + concentric slope rings
+        '<circle cx="640" cy="323" r="218" fill="#e9dec8" fill-opacity="0.13" stroke="rgba(241,230,210,0.28)" stroke-width="1.5"/>'
+        '<circle cx="640" cy="328" r="154" fill="none" stroke="rgba(241,230,210,0.16)" stroke-width="1.2"/>'
+        '<circle cx="640" cy="330" r="98" fill="none" stroke="rgba(241,230,210,0.12)" stroke-width="1.2"/>'
+        # Green Xtreme Line gear rail with top U-notch
+        f'<path d="{rail_path}" fill="#6ee05a" fill-rule="evenodd" stroke="#2c7a24" stroke-width="3" stroke-linejoin="round"/>'
+        f"{badges}</svg>"
+    )
+
+
 def render_judge_page() -> str:
-    body = """
+    diagram_svg = stadium_reference_svg(show_badges=True, view_box="326 46 628 628")
+    body = f"""
+<section class="bx-block" id="run-switcher-block" hidden><div class="panel controls-row" style="margin:0"><span class="tag c-gold">檢視批次</span><select id="run-select" aria-label="切換判定批次"></select><a href="/dispatch/" class="muted" style="margin-left:auto">前往選片推論台 →</a></div></section>
 <section class="bx-block"><div class="round-list" id="round-list" role="tablist" aria-label="回合清單"></div></section>
 <section class="bx-block" id="live" data-state="review">
  <header><span class="block-label live">Live · 本回合判定</span><h2 id="round-title">載入中…</h2><span class="tag state-text" id="state-tag">—</span></header>
  <div class="live-grid">
   <div class="panel video-panel focus">
-   <div class="stage" id="stage"><video id="video" preload="metadata" playsinline muted></video><div class="scan" aria-hidden="true"></div>
-    <svg class="overlay" id="overlay" aria-hidden="true"></svg><div class="empty" id="video-empty" hidden></div></div>
+   <div class="stage" id="stage"><video id="video" preload="metadata" playsinline muted></video><div class="empty" id="video-empty" hidden><span class="empty-note" id="video-empty-msg"></span></div><div class="scan" aria-hidden="true"></div>
+    <svg class="overlay" id="overlay" aria-hidden="true"></svg></div>
    <div class="controls-row"><button id="play" type="button">播放回合</button><button id="to-launch" type="button">跳到發射</button><button id="to-end" type="button">跳到終結</button>
     <span class="mono" id="clock">--</span>
-    <label><input type="checkbox" id="show-candidates" checked>候選框</label><label><input type="checkbox" id="show-zones" checked>發射參照區域（非逐格對位）</label><label><input type="checkbox" id="show-trails" checked>軌跡</label></div>
+    <label><input type="checkbox" id="show-ref-mask" checked>參考圖遮罩</label><label><input type="checkbox" id="show-candidates" checked>候選框</label><label><input type="checkbox" id="show-zones" checked>發射參照區域（非逐格對位）</label><label><input type="checkbox" id="show-trails" checked>軌跡</label></div>
    <div class="legend"><span class="c-cyan">主目標（X／B）</span><span class="c-grey">未採用候選</span><span class="c-coral">軌跡</span><span class="c-purple">場地幾何（鎖定）</span><span class="c-orange">待覆核</span></div>
   </div>
-  <div class="panel" id="details"><h3>模型 / 偵測</h3><dl class="kv" id="detail-kv"></dl><h3 style="margin-top:14px">逐項檢查</h3><ul class="checklist" id="checks"></ul></div>
+  <div class="panel" id="details"><h3>模型 / 偵測</h3><dl class="kv" id="detail-kv"></dl><h3 style="margin-top:14px">逐項檢查</h3><ul class="checklist" id="checks"></ul>
+   <details class="stadium-ref"><summary>場地分區參考圖（① 戰鬥區 · ② Over · ③ Xtreme）</summary>
+    <div class="stadium-ref-body">{diagram_svg}
+     <ul class="stadium-ref-key">
+      <li><b class="ref-num">1</b><span><strong>戰鬥區（Battle Area）</strong>：耐久 Spin（1 分）／爆裂 Burst（2 分），外圍綠圈為 Xtreme 加速齒軌（上方缺口定方向）</span></li>
+      <li><b class="ref-num">2</b><span><strong>超出區（Over Zone 左右袋）</strong>：陀螺擊入左右兩側口袋得 2 分</span></li>
+      <li><b class="ref-num">3</b><span><strong>極限區（Xtreme Zone 中袋）</strong>：陀螺擊入下方中央極限袋得 3 分</span></li>
+     </ul>
+    </div>
+   </details>
+  </div>
   <div class="decision">
    <div class="panel out-card"><h3>Output · 判定</h3><div class="big" id="out-main">—</div><div id="out-sub" class="muted"></div>
     <div class="meter" id="meter"><i></i><b></b></div><div class="mono"><span id="conf">0.00</span> <span class="threshold" id="th-sign">≥</span> 門檻 <span id="th">—</span></div></div>
@@ -122,6 +201,104 @@ def render_judge_page() -> str:
 <script type="module" src="judge_view.js"></script>"""
     status = status_bar([("回合", "—"), ("信心", "—"), ("Fallback", "—"), ("證據庫", "—")], "review", "bx-status")
     return page("回合裁判", "judge", body, status=status)
+
+
+def render_dispatch_page() -> str:
+    """Remote video picker, uploader, and local RTX 3090 dispatch queue page."""
+    body = """
+<section class="bx-block">
+ <header><span class="block-label live">Dispatch · 遠端選片與本地推論</span><h2>挑選雲端／本地影片或直傳，交由本機 RTX 3090 排隊判讀</h2></header>
+ <div class="dispatch-grid">
+  <div class="panel focus">
+   <div class="source-tabs" role="tablist" aria-label="影片來源">
+    <button type="button" role="tab" class="tab-btn" data-tab="gdrive" aria-selected="true">Google 雲端硬碟</button>
+    <button type="button" role="tab" class="tab-btn" data-tab="local" aria-selected="false">WSL 本地批次</button>
+    <button type="button" role="tab" class="tab-btn" data-tab="upload" aria-selected="false">手機／電腦直傳</button>
+   </div>
+
+   <div class="tab-pane" id="pane-gdrive">
+    <div class="field-row">
+     <input type="text" id="gdrive-input" placeholder="貼上 Google Drive 資料夾網址或 Folder ID…">
+     <button type="button" id="gdrive-load">讀取清單</button>
+     <button type="button" id="gdrive-bookmark-add" title="存為常用書籤">＋書籤</button>
+    </div>
+    <div class="bookmark-chips" id="gdrive-bookmarks"></div>
+    <div class="subfolder-chips" id="gdrive-subfolders"></div>
+    <div class="file-toolbar controls-row"><label><input type="checkbox" id="gdrive-all"> 全選 .mp4</label><small class="muted" id="gdrive-summary">尚未載入雲端資料夾</small></div>
+    <div class="file-list" id="gdrive-files"></div>
+   </div>
+
+   <div class="tab-pane" id="pane-local" hidden>
+    <div class="field-row">
+     <select id="local-batch" aria-label="WSL 本地影片批次"><option value="">選擇 ~/bx/videos 批次…</option></select>
+     <button type="button" id="local-refresh">重新整理</button>
+    </div>
+    <div class="file-toolbar controls-row"><label><input type="checkbox" id="local-all"> 全選 .mp4</label><small class="muted" id="local-summary">選取時僅建立唯讀連結，不重複佔用硬碟空間</small></div>
+    <div class="file-list" id="local-files"></div>
+   </div>
+
+   <div class="tab-pane" id="pane-upload" hidden>
+    <label class="dropzone" id="upload-dropzone">
+     <input type="file" id="upload-input" accept="video/mp4,.mp4" multiple hidden>
+     <strong>點此選擇手機相簿或拖放 .mp4 影片</strong>
+     <small class="muted">透過本機／Tailscale 私網直傳 WSL 原生磁碟，自動經 ffprobe 驗證視訊流</small>
+    </label>
+    <div class="file-list" id="upload-files"></div>
+    <div class="upload-progress" id="upload-progress" hidden>
+     <div class="controls-row"><span id="upload-progress-text" class="mono">上傳中…</span></div>
+     <div class="meter"><i id="upload-progress-bar"></i></div>
+    </div>
+   </div>
+
+   <hr class="sep">
+   <div class="dispatch-config">
+    <div class="field-row">
+     <label for="job-label" class="muted">批次標籤</label>
+     <input type="text" id="job-label" placeholder="例如：窩室週賽-A組（選填）" maxlength="32">
+    </div>
+    <div class="preset-row controls-row">
+     <span class="muted">推論模式</span>
+     <button type="button" class="preset-btn active" data-preset="stable">穩定預設（Production）</button>
+     <button type="button" class="preset-btn" data-preset="all_on">實驗全開（E1~E4c+E9）</button>
+    </div>
+    <details id="adv-flags">
+     <summary>展開進階實驗與 VLM 開關</summary>
+     <div class="flag-grid">
+      <label><input type="checkbox" data-flag="e1"> E1 固定機位短缺口補齊</label>
+      <label><input type="checkbox" data-flag="e1b"> E1b 發射準備空域錨定</label>
+      <label><input type="checkbox" data-flag="e1c"> E1c 放手時鐘裁切準備段</label>
+      <label><input type="checkbox" data-flag="e1d"> E1d 階段放手證據與落地窗</label>
+      <label><input type="checkbox" data-flag="e4"> E4 停轉多特徵融合</label>
+      <label><input type="checkbox" data-flag="e4b"> E4b 停轉前連續觀察防護</label>
+      <label><input type="checkbox" data-flag="e4c"> E4c 傾倒形變／嚴格靜止閘門</label>
+      <label><input type="checkbox" data-flag="e9"> E9 開頭遮擋往後找場地</label>
+      <label><input type="checkbox" data-flag="vlm"> 開啟本地 Ollama VLM 覆核註記</label>
+     </div>
+    </details>
+    <p id="dispatch-error" role="alert" class="notice" hidden></p>
+    <div class="submit-row controls-row">
+     <button type="button" id="submit-job" class="primary">送交本機 RTX 3090 推論</button>
+     <span class="muted" id="selected-count">已選 0 支影片</span>
+    </div>
+   </div>
+  </div>
+
+  <div class="queue-col">
+   <div class="panel">
+    <header class="sub-head"><h3>RTX 3090 佇列與歷史 web-* 批次</h3><button type="button" id="jobs-refresh">更新狀態</button></header>
+    <p class="muted" style="margin:0 0 10px">單一 GPU 佇列依序執行；刪除歷史紀錄會一併清除該次 <code>runs/web-*/videos/</code> 釋放空間。</p>
+    <div class="job-list" id="job-list"><p class="muted">載入佇列狀態中…</p></div>
+   </div>
+  </div>
+ </div>
+</section>
+<script type="module" src="dispatch.js"></script>"""
+    status = status_bar(
+        [("GPU 佇列", "待命"), ("已完成批次", "0"), ("網路邊界", "Loopback / Tailscale")],
+        "judged",
+        "dispatch-status",
+    )
+    return page("選片與本地推論", "dispatch", body, status=status, head='<link rel="stylesheet" href="dispatch.css">')
 
 
 def _stat(label, value, note, colour="c-cyan"):
@@ -181,6 +358,7 @@ def render_hub(snapshot: dict, judge: dict | None, *, previous_hub: str | None =
     links = "".join(f'<li><a href="{href}">{esc(label)}</a></li>' for href, label in history)
     body = f"""
 <section class="bx-block"><div class="cards">{''.join(cards)}</div></section>
+<section class="bx-block"><div class="panel focus controls-row" style="justify-content:space-between"><div><span class="block-label live">Dispatch · 遠端送件</span><h2 style="margin:4px 0 2px"><a href="/dispatch/">選片與本地 RTX 3090 推論台 →</a></h2><small class="muted">從 Google 雲端硬碟、WSL 本地批次或手機直傳 .mp4 排入本機推論佇列</small></div><a href="/dispatch/"><button type="button" class="primary">前往選片推論</button></a></div></section>
 {judge_block}
 <section class="bx-block" id="review"><header><span class="block-label">Review · 待你核對</span></header><div class="cards">
 <article class="panel"><h3>斷點核對</h3><p><a href="/reid-review/">{esc((snapshot.get('local_reid_review') or {}).get('case_count', 0))} 組：同一顆／不同顆／看不清</a></p><small>獨立保存，不改判決</small></article>
