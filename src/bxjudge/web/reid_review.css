@@ -1,12 +1,12 @@
-/* Reid review page on top of /_theme/bx_theme.css. */
+/* Reid review page on top of /_theme/bx_theme.css (OURSPACE 夜祭配色). */
 .case{margin:0 0 22px}
 .case-grid{display:grid;gap:14px;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);align-items:start}
-.case .stage video{filter:saturate(.55) brightness(.85)}
+.case .stage video{filter:saturate(.78) brightness(.9)}
 .endpoints{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.ep{margin:0;background:#000;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.ep{margin:0;background:var(--night-3,#0f1a2e);border:1px solid var(--line2);border-radius:12px;overflow:hidden}
 .ep svg{display:block;width:100%;height:auto;max-height:260px}
-.ep .src{filter:saturate(.5) brightness(.85)}
-.ep figcaption{padding:6px 10px;font-size:13px;color:var(--muted)}
+.ep .src{filter:saturate(.78) brightness(.9)}
+.ep figcaption{padding:7px 12px;font-size:13px;color:var(--muted);background:rgba(15,26,46,.7)}
 .ep-b .ov-box.primary{stroke:var(--coral);fill:var(--coral-d)}
 .ep-b .ov-corner{stroke:var(--coral)}
 .ep-b .ov-label rect{stroke:var(--coral)}
@@ -15,10 +15,11 @@
 .ep-b .ov-box.primary{filter:drop-shadow(0 0 6px var(--coral))}
 .case .controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:12px 0}
 .case label{display:grid;gap:4px;color:var(--muted);font-size:14px}
-.case label.confirm{display:flex;gap:8px;align-items:center;color:var(--text);font-weight:600;margin:10px 0}
+.case label.confirm{display:flex;gap:8px;align-items:center;color:var(--text);font-weight:700;margin:10px 0}
 .case textarea{width:100%}
 .case[data-state=judged]{border-color:var(--cyan)}
 .case[data-state=judged] .case-state{color:var(--cyan)}
+.case[data-state=review]{border-color:var(--shu,#c23a2e)}
 .case[data-state=review] .case-state{color:var(--orange)}
 .toolbar{display:grid;gap:6px;margin:0 0 14px}
 .toolbar #error:empty{display:none}

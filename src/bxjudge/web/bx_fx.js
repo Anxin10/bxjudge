@@ -48,7 +48,22 @@
    path.after(dot);
   }
  }
+ // Version of the code the workbench server runs (from /api/version); absent on static copies.
+ function showVersion(){
+  if(typeof fetch!=='function')return;
+  fetch('/api/version',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(v=>{
+   if(!v||!v.version)return;
+   const host=document.querySelector('.bx-top .fx-toggle');if(!host||document.querySelector('.bx-version'))return;
+   const tag=document.createElement('span');tag.className='bx-version';
+   let text='v'+v.version;
+   if(v.commit)text+=' · '+(v.branch||'?')+'@'+v.commit+(v.dirty?'*':'');
+   tag.textContent=text;
+   tag.title='程式版本 '+text+(v.committed_at?'\n提交時間 '+v.committed_at:'')+(v.dirty?'\n* 有未提交的修改':'');
+   host.before(tag);
+  }).catch(()=>{});
+ }
  function init(){
+  showVersion();
   const pref=stored();
   apply(pref?pref==='on':!reduced());
   document.addEventListener('click',e=>{

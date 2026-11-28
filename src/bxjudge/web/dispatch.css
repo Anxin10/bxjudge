@@ -1,0 +1,55 @@
+/* Dispatch page (/dispatch/) on top of /_theme/bx_theme.css — OURSPACE 窩室夜祭配色 */
+.dispatch-grid{display:grid;gap:18px;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);align-items:start}
+.source-tabs{display:flex;gap:8px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-bottom:12px;margin-bottom:14px}
+.tab-btn{background:transparent;border:1px solid var(--line2);color:var(--muted)}
+.tab-btn[aria-selected=true]{background:var(--shu);border-color:var(--shu);color:var(--paper)}
+
+.field-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+.field-row input[type=text],.field-row select{flex:1 1 220px;min-width:0}
+
+.bookmark-chips,.subfolder-chips{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
+.bookmark-chips:empty,.subfolder-chips:empty{display:none}
+.chip-pill{display:inline-flex;align-items:center;gap:6px;padding:4px 12px;font-size:13px;border-radius:999px;background:var(--bg2);border:1px solid var(--line2);color:var(--paper);cursor:pointer}
+.chip-pill:hover{border-color:var(--gold-brand);color:var(--gold-text)}
+.chip-pill.folder{border-style:dashed;color:var(--gold-text)}
+.chip-pill .rm{background:transparent;border:0;padding:0 2px;color:var(--muted);font-size:14px;line-height:1}
+.chip-pill .rm:hover{color:var(--orange)}
+
+.file-toolbar{justify-content:space-between;margin:8px 0 6px}
+.file-list{max-height:280px;overflow-y:auto;border:1px solid var(--line);border-radius:12px;background:var(--bg2);padding:6px;display:grid;gap:4px}
+.file-list:empty{display:none}
+.file-row{display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:8px;cursor:pointer;font-size:14px}
+.file-row:hover{background:rgba(241,230,210,.06)}
+.file-row input{flex:none}
+.file-row .fname{flex:1;min-width:0;overflow-wrap:anywhere;font-family:var(--mono)}
+.file-row .fsize{flex:none;color:var(--muted);font-size:12px;font-family:var(--mono)}
+
+.dropzone{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:28px 18px;border:2px dashed var(--line2);border-radius:14px;background:var(--bg2);text-align:center;cursor:pointer;margin-bottom:10px;transition:border-color .18s,background .18s}
+.dropzone:hover,.dropzone.drag{border-color:var(--gold-brand);background:rgba(217,164,65,.08)}
+.dropzone strong{font-family:var(--serif);font-size:17px;color:var(--paper)}
+.upload-progress{margin:10px 0}
+
+.sep{border:0;border-top:1px solid var(--line);margin:16px 0}
+.preset-row{margin:10px 0}
+.preset-btn.active{border-color:var(--gold-brand);background:var(--gold-d);color:var(--gold-text)}
+.flag-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px 14px;padding-top:10px;font-size:14px}
+.flag-grid label{display:flex;align-items:center;gap:8px;color:var(--text);cursor:pointer}
+.submit-row{margin-top:14px;justify-content:space-between}
+
+.sub-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
+.sub-head h3{margin:0}
+.job-list{display:grid;gap:12px}
+.job-card{background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:grid;gap:8px}
+.job-card[data-status=running],.job-card[data-status=fetching]{border-color:var(--gold-brand);box-shadow:0 0 0 1px var(--gold-d)}
+.job-card[data-status=failed]{border-color:var(--shu)}
+.job-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.job-title{font-family:var(--serif);font-weight:800;font-size:16px;color:var(--paper)}
+.job-meta{font-size:12px;color:var(--muted);font-family:var(--mono)}
+.job-log{margin:0;padding:8px 10px;background:rgba(10,17,31,.7);border:1px solid var(--line);border-radius:8px;font:12px/1.45 var(--mono);color:var(--muted);max-height:110px;overflow-y:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.job-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.btn-danger{border-color:var(--shu)!important;color:var(--orange)!important;background:rgba(194,58,46,.14)!important}
+.btn-danger.confirming{background:var(--shu)!important;color:var(--paper)!important}
+
+@media (max-width:980px){
+ .dispatch-grid{grid-template-columns:1fr}
+}

@@ -19,6 +19,7 @@ from pathlib import Path
 from .judge_view import build_view
 from .workbench_theme import (
     inject_shell,
+    render_dispatch_page,
     render_hub,
     render_judge_page,
     render_reid_page,
@@ -26,6 +27,7 @@ from .workbench_theme import (
 
 WEB = Path(__file__).resolve().parent / "web"
 REID_PAGES = ("reid-review", "reid-challenge")
+DISPATCH_MARKER = ".bx-dispatch"
 LEGACY = (
     ("identity-audit/index.html", "逐格核對", "identity-audit"),
     ("two-bey/index.html", "兩顆連續軌跡", "two-bey"),
@@ -114,6 +116,24 @@ def restyle_legacy(site: Path) -> list[str]:
     return done
 
 
+def install_dispatch(site: Path) -> None:
+    if not (WEB / "dispatch.js").is_file() or not (WEB / "dispatch.css").is_file():
+        return
+    final = site / "dispatch"
+    if final.exists() and not (final / DISPATCH_MARKER).is_file():
+        raise ValueError("site/dispatch exists but was not created by this tool; refusing to replace")
+    with tempfile.TemporaryDirectory(prefix=".dispatch-", dir=site) as temp:
+        stage = Path(temp) / "dispatch"
+        stage.mkdir(parents=True)
+        (stage / DISPATCH_MARKER).write_text("1\n")
+        _write(stage / "index.html", render_dispatch_page())
+        for asset in ("dispatch.js", "dispatch.css"):
+            shutil.copyfile(WEB / asset, stage / asset)
+        if final.exists():
+            shutil.rmtree(final)
+        stage.rename(final)
+
+
 def restyle(site: Path, judge_run: Path, stores: dict[str, Path], review_confidence: float) -> dict:
     site, judge_run = Path(site).resolve(), Path(judge_run).resolve()
     if site == judge_run or site.is_relative_to(judge_run) or judge_run.is_relative_to(site):
@@ -122,9 +142,13 @@ def restyle(site: Path, judge_run: Path, stores: dict[str, Path], review_confide
     judge_dir = site / "judge"
     if judge_dir.exists() and not (judge_dir / JUDGE_MARKER).is_file():
         raise ValueError("site/judge exists but was not created by this tool; refusing to replace")
+    dispatch_dir = site / "dispatch"
+    if dispatch_dir.exists() and not (dispatch_dir / DISPATCH_MARKER).is_file():
+        raise ValueError("site/dispatch exists but was not created by this tool; refusing to replace")
     view = build_view(judge_run, review_confidence, stores)
     install_theme(site)
     install_judge(site, view)
+    install_dispatch(site)
     for name, (manifest, digest) in reid_pages.items():
         restyle_reid(site, name, manifest, digest)
     reid = list(reid_pages)

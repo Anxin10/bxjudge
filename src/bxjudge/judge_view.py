@@ -20,6 +20,7 @@ from .calibration import scale_calibration
 from .calibration_store import load_snapshot
 from .dynamic_calibration import read_geometry
 from .output import effective, read_rounds
+from .stadium_finder import load_stadium_model
 from .two_bey_tracking import identity_unknown_at
 
 STAGES = (
@@ -187,6 +188,29 @@ def _warp(points, h):
     return out
 
 
+_MODEL = []
+
+
+def rail_points(snap, reference_size) -> list | None:
+    """The stadium model's green rail in the scaled calibration's pixels, or None.
+
+    Only a keypoints snapshot maps stadium-model px to its own image, so only there the
+    fitted rail is known exactly. Other snapshots get no rail: a guessed ring would be
+    drawn in the wrong place.
+    """
+    if snap is None or snap.kind != "keypoints" or snap.homography is None:
+        return None
+    if not _MODEL:
+        _MODEL.append(load_stadium_model())
+    h = snap.homography
+    sx = reference_size[0] / snap.calibration.frame_size[0]
+    sy = reference_size[1] / snap.calibration.frame_size[1]
+    projected = _warp(_MODEL[0].rail.tolist(), h)
+    if projected is None:
+        return None
+    return [[round(x * sx, 1), round(y * sy, 1)] for x, y in projected]
+
+
 def stadium_zones(
     calibration: dict | None, geometry: dict | None, frame: int | None
 ) -> dict:
@@ -205,6 +229,10 @@ def stadium_zones(
     warped = {k: _warp(v, best["alignment"]["homography"]) for k, v in zones.items()}
     if any(v is None for v in warped.values()):
         return {"status": "unavailable", "zones": {}}
+    if calibration.get("rail"):
+        rail = _warp(calibration["rail"], best["alignment"]["homography"])
+        if rail is not None:
+            warped["rail"] = rail
     return {
         "status": "launch_reference",
         "zones": warped,
@@ -368,6 +396,10 @@ def build_view(
             if snap is not None and geometry is not None
             else None
         )
+        if calibration is not None:
+            rail = rail_points(snap, tuple(geometry["reference_size"]))
+            if rail:
+                calibration["rail"] = rail
         launch = row.get("t_launch")
         launch_frame = round(launch * fps) if isinstance(launch, (int, float)) else None
         key = f"{Path(video).stem}_r{number}"
