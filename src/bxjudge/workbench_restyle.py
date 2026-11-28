@@ -96,7 +96,7 @@ def check_reid(site: Path, name: str) -> tuple[dict, str] | None:
 def restyle_reid(site: Path, name: str, manifest: dict, digest: str) -> None:
     folder = site / name
     backup(folder / "index.html")
-    _write(folder / "index.html", render_reid_page(manifest, digest))
+    _write(folder / "index.html", render_reid_page(manifest, digest, page_key=name))
     for asset in ("reid_review.js", "reid_review.css"):
         shutil.copyfile(WEB / asset, folder / asset)
 

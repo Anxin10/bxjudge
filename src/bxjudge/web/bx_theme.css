@@ -138,6 +138,10 @@ body.bx{margin:0;min-height:100vh;
 @keyframes bx-scan{to{left:102%}}
 .controls-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px;font-size:14px}
 .controls-row label{display:flex;gap:6px;align-items:center;color:var(--muted)}
+.rate-group{display:inline-flex;border:1px solid var(--line2);border-radius:999px;overflow:hidden;background:var(--bg2)}
+.bx button.rate-btn,body.bx-legacy button.rate-btn{border:0!important;border-radius:0!important;background:transparent!important;padding:5px 10px!important;font-size:12.5px!important;font-family:var(--mono)!important;color:var(--muted)!important}
+.bx button.rate-btn:hover,body.bx-legacy button.rate-btn:hover{color:var(--paper)!important}
+.bx button.rate-btn.active,body.bx-legacy button.rate-btn.active{background:var(--gold-d)!important;color:var(--gold-text)!important}
 
 /* Overlay grammar */
 .ov-zone{fill:none;stroke:var(--purple);stroke-width:1.5;opacity:.65;stroke-dasharray:6 5}
@@ -246,3 +250,75 @@ body.bx{margin:0;min-height:100vh;
 @media (prefers-reduced-motion:reduce){
  .meter>i,.out-card,.fb-card{transition:none}
 }
+
+/* Unified OURSPACE dark-theme override for legacy pages injected with .bx-top (e.g. /identity-audit/, /two-bey/) */
+html:has(header.bx-top):not(:has(body.bx)){background:var(--bg)!important;color:var(--text)!important}
+body.bx-legacy,
+html:has(header.bx-top):not(:has(body.bx)) body{
+ max-width:none!important;margin:0!important;padding:0 0 64px!important;min-height:100vh;
+ background:radial-gradient(920px 460px at 84% -10%,rgba(194,58,46,.18) 0,rgba(217,164,65,.07) 42%,transparent 68%),var(--bg)!important;
+ color:var(--text)!important;font:15px/1.65 var(--sans)!important;
+}
+body.bx-legacy>:not(.bx-top):not(.bx-status),
+html:has(header.bx-top):not(:has(body.bx)) body>:not(.bx-top):not(.bx-status){
+ max-width:min(1380px,calc(100% - 40px));margin-left:auto!important;margin-right:auto!important;
+}
+body.bx-legacy h1,html:has(header.bx-top):not(:has(body.bx)) body>h1{
+ font-family:var(--serif)!important;font-weight:900!important;font-size:24px!important;color:var(--paper)!important;margin-top:20px!important;
+}
+body.bx-legacy h2,html:has(header.bx-top):not(:has(body.bx)) body h2{
+ font-family:var(--serif)!important;font-weight:800!important;color:var(--paper)!important;
+}
+body.bx-legacy a:not(.bx-top a),html:has(header.bx-top):not(:has(body.bx)) body a:not(.bx-top a){color:var(--gold-text)!important}
+body.bx-legacy>a[href="/#identity"],body.bx-legacy a[href="../"]{display:none!important}
+body.bx-legacy aside,html:has(header.bx-top):not(:has(body.bx)) body aside{
+ background:var(--panel)!important;color:var(--text)!important;border:1px solid var(--line2)!important;
+ border-left:3px solid var(--gold-brand)!important;border-radius:0 12px 12px 0!important;
+ padding:12px 16px!important;margin-top:14px!important;margin-bottom:12px!important;font:14px/1.6 var(--sans)!important;
+}
+body.bx-legacy .notice,html:has(header.bx-top):not(:has(body.bx)) body .notice{
+ border-left:3px solid var(--shu)!important;background:var(--orange-d)!important;border-radius:0 12px 12px 0!important;padding:10px 14px!important;color:var(--text)!important;
+}
+body.bx-legacy .panel,body.bx-legacy article,body.bx-legacy details,
+html:has(header.bx-top):not(:has(body.bx)) body .panel,
+html:has(header.bx-top):not(:has(body.bx)) body article,
+html:has(header.bx-top):not(:has(body.bx)) body details{
+ background:var(--panel)!important;color:var(--text)!important;border:1px solid var(--line)!important;
+ border-radius:var(--radius)!important;padding:16px 18px!important;margin-top:14px!important;margin-bottom:14px!important;
+}
+body.bx-legacy button:not(.fx-toggle),body.bx-legacy select,body.bx-legacy input:not([type=range]):not([type=checkbox]):not([type=radio]),body.bx-legacy textarea,
+html:has(header.bx-top):not(:has(body.bx)) body button:not(.fx-toggle),
+html:has(header.bx-top):not(:has(body.bx)) body select,
+html:has(header.bx-top):not(:has(body.bx)) body input:not([type=range]):not([type=checkbox]):not([type=radio]),
+html:has(header.bx-top):not(:has(body.bx)) body textarea{
+ font:inherit!important;color:var(--text)!important;background:var(--bg2)!important;
+ border:1px solid var(--line2)!important;border-radius:10px!important;padding:7px 12px!important;
+}
+body.bx-legacy button:not(.fx-toggle),
+html:has(header.bx-top):not(:has(body.bx)) body button:not(.fx-toggle){
+ cursor:pointer!important;background:var(--panel2)!important;border-radius:999px!important;padding:7px 16px!important;font-weight:700!important;transition:border-color .18s,background .18s,color .18s;
+}
+body.bx-legacy button:not(.fx-toggle):hover:not(:disabled),
+html:has(header.bx-top):not(:has(body.bx)) body button:not(.fx-toggle):hover:not(:disabled){
+ border-color:var(--gold-brand)!important;color:var(--gold-text)!important;
+}
+body.bx-legacy #saveProject,body.bx-legacy #play,body.bx-legacy button.primary{
+ background:var(--shu)!important;border-color:var(--shu)!important;color:var(--paper)!important;
+}
+body.bx-legacy #nextPriority,body.bx-legacy .bx-seg-active{
+ background:var(--gold-d)!important;border-color:var(--gold-brand)!important;color:var(--paper)!important;
+}
+body.bx-legacy #viewer,body.bx-legacy video,
+html:has(header.bx-top):not(:has(body.bx)) body #viewer,
+html:has(header.bx-top):not(:has(body.bx)) body video{
+ border-radius:12px!important;border:1px solid var(--line2)!important;background:var(--night-3)!important;
+}
+body.bx-legacy .bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:12px auto!important}
+body.bx-legacy th{color:var(--gold-text)!important;border-bottom:1px solid var(--line2)!important}
+body.bx-legacy td{border-bottom:1px solid var(--line)!important}
+body.bx-legacy .bx-origin-note{
+ display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 14px;margin:12px auto!important;
+ border-radius:12px;background:rgba(217,164,65,.1);border:1px solid rgba(217,164,65,.45);color:var(--text);font-size:14px;
+}
+body.bx-legacy .bx-video-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0 6px}
+body.bx-legacy .bx-rate-btn.active{background:var(--cyan-d)!important;border-color:var(--cyan)!important;color:var(--paper)!important}

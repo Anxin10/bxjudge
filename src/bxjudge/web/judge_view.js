@@ -27,6 +27,19 @@ function reasonText(code){
 }
 
 let index=null,data=null,cache=new Map(),raf=0;
+const RATE_KEY='bxjudge.playbackRate', VALID_RATES=[0.25,0.5,1,2,4];
+let currentRate=(()=>{try{const r=Number(localStorage.getItem(RATE_KEY));return VALID_RATES.includes(r)?r:1;}catch{return 1;}})();
+function applyRate(rate){
+ currentRate=VALID_RATES.includes(Number(rate))?Number(rate):1;
+ try{localStorage.setItem(RATE_KEY,String(currentRate));}catch{}
+ const v=$('video');if(v){v.defaultPlaybackRate=currentRate;v.playbackRate=currentRate;}
+ const grp=$('rate-group');
+ if(grp)for(const b of grp.querySelectorAll('[data-rate]')){
+  const active=Number(b.dataset.rate)===currentRate;
+  b.classList.toggle('active',active);
+  b.setAttribute('aria-pressed',String(active));
+ }
+}
 
 async function getJSON(url){const r=await fetch(url,{cache:'no-store'});if(!r.ok)throw Error(`${url} ${r.status}`);return r.json();}
 
@@ -270,7 +283,7 @@ function setupVideo(d){
  empty.hidden=true;
  if(!d.src){v.removeAttribute('src');v.load();empty.hidden=false;msg.textContent='未附原影片（不在本次 run 的 videos.json 允許清單）';draw();return;}
  if(v.getAttribute('src')!==d.src){v.src=d.src;}
- const seek=()=>{v.currentTime=start;draw();};
+ const seek=()=>{v.defaultPlaybackRate=currentRate;v.playbackRate=currentRate;v.currentTime=start;draw();};
  if(v.readyState>=1)seek();else v.addEventListener('loadedmetadata',seek,{once:true});
  v.onerror=()=>{empty.hidden=false;msg.textContent='原影片無法載入；疊加資料仍可在暫停時檢視。';};
 }
@@ -311,8 +324,10 @@ async function main(){
  if(!index.rounds.length){$('round-title').textContent='這個 run 沒有回合';return;}
  renderList();
  const v=$('video');
- $('play').addEventListener('click',()=>{if(v.paused){v.play().catch(()=>{});}else v.pause();});
- v.addEventListener('play',()=>{$('play').textContent='暫停';loop();});
+ applyRate(currentRate);
+ $('rate-group')?.addEventListener('click',e=>{const b=e.target.closest('button[data-rate]');if(b)applyRate(Number(b.dataset.rate));});
+ $('play').addEventListener('click',()=>{if(v.paused){v.playbackRate=currentRate;v.play().catch(()=>{});}else v.pause();});
+ v.addEventListener('play',()=>{v.playbackRate=currentRate;$('play').textContent='暫停';loop();});
  v.addEventListener('pause',()=>{$('play').textContent='播放回合';draw();});
  v.addEventListener('seeked',draw);
  v.addEventListener('timeupdate',()=>{if(data&&data.t_end!=null&&v.currentTime-(data.media_offset||0)>data.t_end+1.5&&!v.paused)v.pause();});

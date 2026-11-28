@@ -62,7 +62,85 @@
    host.before(tag);
   }).catch(()=>{});
  }
+ function enhanceLegacy(){
+  if(document.body.classList.contains('bx')||!document.querySelector('header.bx-top'))return;
+  document.body.classList.add('bx-legacy');
+  const path=location.pathname||'';
+  if(path.startsWith('/identity-audit')){
+   const caseSel=document.getElementById('case');
+   const hostBar=caseSel?.closest('.bar');
+   if(caseSel&&hostBar&&!document.querySelector('.bx-origin-note')){
+    const note=document.createElement('div');
+    note.className='bx-origin-note';
+    note.innerHTML='<span class="tag c-gold bg-gold">片段來源說明</span><span>本頁下拉選單的 <b>片段 1</b>（<code>20261001_201622.mp4</code>）與 <b>片段 2</b>（<code>20261001_201712.mp4</code>）源自<b>兩支不同原片</b>，可點右側按鈕快速切換。</span>';
+    const switcher=document.createElement('span');
+    switcher.style.cssText='display:inline-flex;gap:6px;margin-left:auto;flex-wrap:wrap';
+    const syncBtns=()=>{
+     const opts=[...caseSel.options];
+     if(!opts.length)return;
+     switcher.innerHTML='';
+     opts.forEach((opt,idx)=>{
+      const b=document.createElement('button');b.type='button';
+      b.textContent=`片段 ${idx+1}：${opt.textContent.split('·')[0].trim().replace('.mp4','')}`;
+      if(String(idx)===String(caseSel.value))b.classList.add('bx-seg-active');
+      b.addEventListener('click',()=>{caseSel.value=String(idx);caseSel.dispatchEvent(new Event('change'));syncBtns();});
+      switcher.appendChild(b);
+     });
+    };
+    note.appendChild(switcher);
+    hostBar.before(note);
+    caseSel.addEventListener('change',syncBtns);
+    new MutationObserver(syncBtns).observe(caseSel,{childList:true});
+    syncBtns();
+   }
+   const playBtn=document.getElementById('play');
+   if(playBtn&&!document.getElementById('audit-rate-group')){
+    const rates=[0.25,0.5,1,2,4];
+    let cur=1;try{const s=Number(localStorage.getItem('bxjudge.playbackRate'));if(rates.includes(s))cur=s;}catch{}
+    window.__bxAuditRate=cur;
+    const grp=document.createElement('span');grp.id='audit-rate-group';grp.className='rate-group';grp.setAttribute('role','group');grp.setAttribute('aria-label','播放倍速');
+    rates.forEach(r=>{
+     const b=document.createElement('button');b.type='button';b.className='rate-btn'+(r===cur?' active':'');
+     b.dataset.rate=String(r);b.textContent=r+'×';
+     b.addEventListener('click',()=>{
+      window.__bxAuditRate=r;try{localStorage.setItem('bxjudge.playbackRate',String(r));}catch{}
+      for(const x of grp.querySelectorAll('.rate-btn'))x.classList.toggle('active',x===b);
+     });
+     grp.appendChild(b);
+    });
+    playBtn.after(grp);
+   }
+  }else if(path.startsWith('/two-bey')){
+   const h1=document.querySelector('body > h1');
+   if(h1&&!document.querySelector('.bx-origin-note')){
+    const note=document.createElement('div');
+    note.className='bx-origin-note';
+    note.innerHTML='<span class="tag c-gold bg-gold">片段來源說明</span><span>上方兩支影片源自<b>兩支不同原片</b>（<code>20261001_201622.mp4</code> 第 1 段 vs <code>20261001_201712.mp4</code> 第 1 段）；下方折疊內的「<code>20261001_201712.mp4</code> · 紀錄第 2 段」則與上方第 1 段<b>源自同一支原片</b>。</span>';
+    h1.after(note);
+   }
+   for(const v of document.querySelectorAll('article video')){
+    if(v.nextElementSibling?.classList.contains('bx-video-bar'))continue;
+    const bar=document.createElement('div');bar.className='bx-video-bar';
+    const playBtn=document.createElement('button');playBtn.type='button';playBtn.textContent='▶ 播放／暫停';
+    let rate=1;try{const s=Number(localStorage.getItem('bxjudge.playbackRate'));if([0.25,0.5,1,2,4].includes(s))rate=s;}catch{}
+    v.defaultPlaybackRate=rate;v.playbackRate=rate;
+    v.addEventListener('play',()=>{v.playbackRate=rate;});
+    playBtn.addEventListener('click',()=>{v.playbackRate=rate;if(v.paused)v.play().catch(()=>{});else v.pause();});
+    bar.appendChild(playBtn);
+    const grp=document.createElement('span');grp.className='rate-group';grp.setAttribute('role','group');grp.setAttribute('aria-label','播放倍速');
+    [0.25,0.5,1,2,4].forEach(r=>{
+     const rb=document.createElement('button');rb.type='button';rb.className='rate-btn'+(r===rate?' active':'');
+     rb.dataset.rate=String(r);rb.textContent=r+'×';
+     rb.addEventListener('click',()=>{rate=r;v.defaultPlaybackRate=r;v.playbackRate=r;try{localStorage.setItem('bxjudge.playbackRate',String(r));}catch{}for(const x of grp.querySelectorAll('.rate-btn'))x.classList.toggle('active',x===rb);});
+     grp.appendChild(rb);
+    });
+    bar.appendChild(grp);
+    v.after(bar);
+   }
+  }
+ }
  function init(){
+  enhanceLegacy();
   showVersion();
   const pref=stored();
   apply(pref?pref==='on':!reduced());

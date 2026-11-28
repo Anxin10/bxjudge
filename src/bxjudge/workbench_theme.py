@@ -74,22 +74,31 @@ def inject_shell(document: str, title: str, active: str) -> str:
 REID_IDS = ("saved", "restore", "cases", "progress", "save", "export", "status", "error", "data")
 
 
-def render_reid_page(manifest: dict, digest: str) -> str:
+def render_reid_page(manifest: dict, digest: str, *, page_key: str = "reid-review") -> str:
     """Review page for a reid manifest; element ids and data contract match reid_review.js."""
     count = len(manifest["cases"])
+    is_challenge = page_key == "reid-challenge"
+    page_title = "挑戰核對" if is_challenge else "斷點局部核對"
+    active_nav = "reid-challenge" if is_challenge else "reid-review"
+    heading = (
+        f"核對 {count} 組挑戰斷點（重疊／相似／模糊）"
+        if is_challenge
+        else f"只核對新增的 {count} 組斷點"
+    )
     body = f"""
-<section class="bx-block"><header><span class="block-label live">Review · 人工核對</span><h2>只核對新增的 {count} 組斷點</h2></header>
-<p class="notice">不用重做原本三回合覆核。這裡沒有預填人工作證，也不改勝負。看不清可選「看不清／不知道」。X／B 與可見性可另外標記，沒有把握可以留空。</p>
-<p class="muted">先播放前後短片，再比較青框①／珊瑚框②（①②只是片段編號，與 X／B 無關）。確認本組後按底部「保存到專案」；瀏覽器草稿不等於已保存。</p>
-<div class="panel load controls-row"><span class="tag c-gold">已存版本</span><select id="saved" aria-label="已存專案版本"><option>讀取已存版本</option></select><button id="restore" disabled>載入選定版本</button></div>
+<section class="bx-block"><header><span class="block-label live">Review · 人工核對</span><h2>{esc(heading)}</h2></header>
+<p class="notice">不用重做原本三回合覆核。這裡沒有預填人工真值，也不改勝負。看不清可直接選「看不清／無法判定」；X／B 與可見性屬選填，沒把握可留空。</p>
+<p class="muted"><strong>片段 ①② 來源說明：</strong>每一組的青框 ① 與珊瑚框 ② <strong>皆源自同一支原片與該組同一支短片</strong>（部分組別是同一張影格 Δ=0 格的兩個框，其餘為同片段前後相隔數格；每張卡片頂部都會標註原片、短片區間與格差，並可直接按按鈕跳轉播放）。</p>
+<div class="panel load controls-row"><span class="tag c-gold">已存版本</span><select id="saved" aria-label="已存專案版本"><option>讀取已存版本</option></select><button type="button" id="restore" disabled>載入選定版本</button></div>
+<nav class="case-jump-bar" id="case-jumps" aria-label="快速跳轉組別"></nav>
 </section>
 <div id="cases"></div>
-<section class="panel toolbar focus"><strong id="progress"></strong><div class="buttons controls-row"><button id="save" class="primary">保存到專案</button><button id="export">匯出 JSON 備份</button></div><p id="status" role="status">尚未保存；草稿僅在此瀏覽器。</p><p id="error" role="alert" class="c-orange"></p></section>
+<section class="panel toolbar focus"><strong id="progress"></strong><div class="buttons controls-row"><button type="button" id="save" class="primary">保存到專案</button><button type="button" id="export">匯出 JSON 備份</button><button type="button" id="top-btn" onclick="window.scrollTo({{top:0,behavior:'smooth'}})">↑ 回到頂部</button></div><p id="status" role="status">尚未保存；草稿僅在此瀏覽器。</p><p id="error" role="alert" class="c-orange"></p></section>
 <p><small class="mono">manifest SHA-256 {esc(digest)} · 新核對獨立保存；原提交與判決保留。</small></p>
 {json_script("data", {"manifest": manifest, "sha": digest})}
 <script type="module" src="reid_review.js"></script>"""
     status = status_bar([("核對", f"0／{count}"), ("manifest", digest[:12])], "review", "reid-status")
-    return page("斷點局部核對", "reid-review", body,
+    return page(page_title, active_nav, body,
                 status=status, head='<link rel="stylesheet" href="reid_review.css">')
 
 
@@ -171,6 +180,7 @@ def render_judge_page() -> str:
    <div class="stage" id="stage"><video id="video" preload="metadata" playsinline muted></video><div class="empty" id="video-empty" hidden><span class="empty-note" id="video-empty-msg"></span></div><div class="scan" aria-hidden="true"></div>
     <svg class="overlay" id="overlay" aria-hidden="true"></svg></div>
    <div class="controls-row"><button id="play" type="button">播放回合</button><button id="to-launch" type="button">跳到發射</button><button id="to-end" type="button">跳到終結</button>
+    <span class="rate-group" id="rate-group" role="group" aria-label="播放倍速"><button type="button" class="rate-btn" data-rate="0.25">0.25×</button><button type="button" class="rate-btn" data-rate="0.5">0.5×</button><button type="button" class="rate-btn active" data-rate="1">1×</button><button type="button" class="rate-btn" data-rate="2">2×</button><button type="button" class="rate-btn" data-rate="4">4×</button></span>
     <span class="mono" id="clock">--</span>
     <label><input type="checkbox" id="show-ref-mask" checked>參考圖遮罩</label><label><input type="checkbox" id="show-candidates" checked>候選框</label><label><input type="checkbox" id="show-zones" checked>發射參照區域（非逐格對位）</label><label><input type="checkbox" id="show-trails" checked>軌跡</label></div>
    <div class="legend"><span class="c-cyan">主目標（X／B）</span><span class="c-grey">未採用候選</span><span class="c-coral">軌跡</span><span class="c-purple">場地幾何（鎖定）</span><span class="c-orange">待覆核</span></div>

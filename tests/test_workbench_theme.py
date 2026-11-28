@@ -160,3 +160,34 @@ def test_theme_uses_ourspace_night_festival_palette():
     assert 'id="video-empty-msg"' in judge_html and 'class="stadium-ref"' in judge_html
     assert 'id="show-ref-mask"' in judge_html
 
+
+def test_reid_challenge_page_uses_its_own_title_and_nav_highlight():
+    manifest = {"schema": "s", "cases": [{"case_id": "c1", "video": "v.mp4"}]}
+    review_html = wt.render_reid_page(manifest, "a" * 64, page_key="reid-review")
+    challenge_html = wt.render_reid_page(manifest, "b" * 64, page_key="reid-challenge")
+    assert 'href="/reid-review/" aria-current=page>斷點核對' in review_html
+    assert 'href="/reid-challenge/" aria-current=page>挑戰核對' in challenge_html
+    assert "挑戰核對" in challenge_html
+
+
+def test_theme_includes_legacy_page_unification_and_reid_segmented_buttons():
+    css = (wr.WEB / "bx_theme.css").read_text(encoding="utf-8")
+    assert ".bx-legacy" in css
+    reid_css = (wr.WEB / "reid_review.css").read_text(encoding="utf-8")
+    assert ".seg-btn" in reid_css and ".origin-banner" in reid_css
+    reid_js = (wr.WEB / "reid_review.js").read_text(encoding="utf-8")
+    assert "data-seek" in reid_js and "data-rate" in reid_js and "data-choice" in reid_js
+    assert "同片同影格" in reid_js and "同一支短片" in reid_js
+
+
+def test_judge_and_review_pages_support_2x_and_4x_playback_rates():
+    judge_html = wt.render_judge_page()
+    assert 'data-rate="2"' in judge_html and 'data-rate="4"' in judge_html
+    judge_js = (wr.WEB / "judge_view.js").read_text(encoding="utf-8")
+    assert "playbackRate" in judge_js and "bxjudge.playbackRate" in judge_js
+    reid_js = (wr.WEB / "reid_review.js").read_text(encoding="utf-8")
+    assert 'data-rate="2"' in reid_js and 'data-rate="4"' in reid_js
+    fx_js = (wr.WEB / "bx_fx.js").read_text(encoding="utf-8")
+    assert "[0.25,0.5,1,2,4]" in fx_js
+
+
