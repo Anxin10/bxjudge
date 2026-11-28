@@ -5,7 +5,7 @@
       {
         "case_id": "synthetic-001",
         "video": "synthetic_match_a.mp4",
-        "clip": {"path": "data:,"},
+        "clip": {"path": "@synthetic-clip"},
         "source_size": [1280, 720],
         "before": {"frame": 2410, "box": [512, 300, 572, 360], "score": 0.91, "image": "@synthetic-frame:542,330"},
         "after": {"frame": 2436, "box": [600, 330, 662, 392], "score": 0.74, "image": "@synthetic-frame:631,361"},
@@ -15,7 +15,7 @@
       {
         "case_id": "synthetic-002",
         "video": "synthetic_match_b.mp4",
-        "clip": {"path": "data:,"},
+        "clip": {"path": "@synthetic-clip"},
         "source_size": [1280, 720],
         "before": {"frame": 980, "box": [700, 250, 756, 306], "score": 0.88, "image": "@synthetic-frame:728,278"},
         "after": {"frame": 1012, "box": [420, 410, 478, 468], "score": 0.62, "image": "@synthetic-frame:449,439"},

@@ -1,5 +1,5 @@
 // Synthetic /judge/ data in the shape bxjudge.judge_view.build_view writes
-// (index.json + data/<key>.json). No run output, frames or video are used.
+// (index.json + data/<key>.json). Geometry aligns with stadium_reference_svg (1280x720).
 
 const FPS = 120;
 const W = 1280;
@@ -8,6 +8,8 @@ const H = 720;
 // that at t = 1.0 s (frame 120), where the fixture has boxes, trails and the zone reference.
 const MEDIA_OFFSET = -1.0;
 const SAMPLE_FRAME = 120;
+const BOWL_CX = 640;
+const BOWL_CY = 323;
 
 const STAGES = [
   ['detect', '偵測'], ['track', '兩顆追蹤'], ['geometry', '場地幾何'],
@@ -30,44 +32,54 @@ function stages(reasons) {
     .map(([id, label]) => ({ id, label, status: flagged[id] ? 'flag' : 'ok', reasons: flagged[id] || [] }));
 }
 
-function ellipse(cx, cy, rx, ry, n = 32) {
+function circlePoly(cx, cy, r, n = 36) {
   return Array.from({ length: n }, (_, i) => {
     const a = (i / n) * 2 * Math.PI;
-    return [Math.round(cx + rx * Math.cos(a)), Math.round(cy + ry * Math.sin(a))];
+    return [Math.round(cx + r * Math.cos(a)), Math.round(cy + r * Math.sin(a))];
   });
 }
+
+// Aligned 1:1 with stadium_reference_svg (① Battle Area, ② Over Left/Right, ③ Xtreme).
 const ZONES = {
-  stadium: ellipse(640, 380, 430, 300),
-  battle_area: ellipse(640, 380, 300, 205),
-  xtreme: [[600, 676], [680, 676], [690, 712], [590, 712]],
-  over_left: [[214, 300], [250, 260], [262, 420], [220, 440]],
-  over_right: [[1066, 300], [1030, 260], [1018, 420], [1060, 440]],
+  stadium: [[376, 58], [904, 58], [942, 96], [942, 624], [904, 662], [376, 662], [338, 624], [338, 96]],
+  battle_area: circlePoly(BOWL_CX, BOWL_CY, 214, 36),
+  over_left: [[370, 446], [456, 512], [422, 630], [396, 630], [370, 602]],
+  over_right: [[910, 446], [824, 512], [858, 630], [884, 630], [910, 602]],
+  xtreme: [[496, 556], [566, 576], [714, 576], [784, 556], [812, 640], [468, 640]],
 };
 
-/** Points [t, x, y, score, track_id, zone, frame, segment] orbiting the battle area. */
-function orbit(entity, phase, radius, gapFrames = []) {
+/** Points [t, x, y, score, track_id, zone, frame, segment] orbiting ① Battle Area. */
+function orbit(entity, phase, radius, gapFrames = [], knockOutPocket = false) {
   const points = [];
   let segment = 1;
   for (let frame = 0; frame <= SAMPLE_FRAME; frame += 2) {
     if (gapFrames.includes(frame)) { segment += 1; continue; }
+    if (knockOutPocket && frame >= 84) {
+      const p = (frame - 84) / (SAMPLE_FRAME - 84);
+      const sx = BOWL_CX + radius * Math.cos(phase + 84 / 22);
+      const sy = BOWL_CY + radius * Math.sin(phase + 84 / 22);
+      points.push([+(frame / FPS).toFixed(4), +(sx + (862 - sx) * p).toFixed(1),
+        +(sy + (548 - sy) * p).toFixed(1), 0.9, entity, p > 0.7 ? 'over_right' : 'battle_area', frame, segment]);
+      continue;
+    }
     const a = phase + frame / 22;
-    points.push([+(frame / FPS).toFixed(4), +(640 + radius * Math.cos(a)).toFixed(1),
-      +(380 + radius * 0.68 * Math.sin(a)).toFixed(1), 0.9, entity, 'battle_area', frame, segment]);
+    points.push([+(frame / FPS).toFixed(4), +(BOWL_CX + radius * Math.cos(a)).toFixed(1),
+      +(BOWL_CY + radius * Math.sin(a)).toFixed(1), 0.9, entity, 'battle_area', frame, segment]);
   }
   return points;
 }
 function boxAt(points, label, score) {
   const p = points[points.length - 1];
-  return [p[1] - 28, p[2] - 28, p[1] + 28, p[2] + 28, score, 'primary', label];
+  return [p[1] - 26, p[2] - 26, p[1] + 26, p[2] + 26, score, 'primary', label];
 }
 
 function round({ video, number, state, finish = null, winner = null, points = 0, confidence, reasons,
   reviewed = false, geometry = true, calibrationScore = 0.91, tLaunch = 0.42, tEnd = 18.6, identityKnown = true }) {
-  const x = orbit(1, 0, 170);
-  const b = orbit(2, Math.PI, 120, [60, 62]);
+  const x = orbit(1, 0.3, 138);
+  const b = orbit(2, Math.PI + 0.3, 108, [60, 62], finish === 'over');
   const key = `${video.replace(/\.mp4$/, '')}_r${number}`;
   const frameBoxes = [boxAt(x, identityKnown ? 'X' : '#1 · 身分未知', 0.93), boxAt(b, identityKnown ? 'B' : '#2 · 身分未知', 0.81),
-    [890, 180, 930, 220, 0.34, 'candidate', 'low_score_hand']];
+    [876, 126, 916, 166, 0.34, 'candidate', 'low_score_hand']];
   const labels = { spin: '耐久', burst: '爆裂', over: '超出', xtreme: '極限' };
   return {
     video, round: number, state, finish, finish_label: finish ? labels[finish] : '未判定', winner, points,

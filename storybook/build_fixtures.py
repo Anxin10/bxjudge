@@ -6,6 +6,7 @@ so only the standard library is needed (no project venv, no run data, no video f
 
 from __future__ import annotations
 
+import base64
 import importlib.util
 import json
 import re
@@ -40,20 +41,26 @@ def load(name: str):
 
 
 def synthetic_frame(cx: int, cy: int) -> str:
-    """A drawn 1280x720 stand-in for a source frame (never a real video frame)."""
-    svg = (
-        '<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720">'
-        '<rect width="1280" height="720" fill="#20262e"/>'
-        '<ellipse cx="640" cy="380" rx="430" ry="300" fill="#d9dde2"/>'
-        '<ellipse cx="640" cy="380" rx="300" ry="205" fill="none" stroke="#9aa3ad" stroke-width="6"/>'
-        f'<circle cx="{cx}" cy="{cy}" r="26" fill="#3a5f8f"/>'
-        f'<circle cx="{cx}" cy="{cy}" r="9" fill="#e8b04a"/></svg>'
+    """A drawn 1280x720 stand-in for a source frame on the canonical Beyblade X stadium."""
+    base = theme.stadium_reference_svg(show_badges=False, backdrop=False)
+    top = (
+        f'<circle cx="{cx}" cy="{cy}" r="24" fill="#1d2f4f" stroke="#e9b95a" stroke-width="3"/>'
+        f'<circle cx="{cx}" cy="{cy}" r="8" fill="#c23a2e"/></svg>'
     )
+    svg = base.removesuffix("</svg>") + top
     return "data:image/svg+xml;utf8," + quote(svg)
+
+
+def synthetic_clip() -> str:
+    """A 2 s drawn clip (ffmpeg colour boxes, no real footage) so the <video> element loads."""
+    data = (FIXTURES / "synthetic_clip.mp4").read_bytes()
+    return "data:video/mp4;base64," + base64.b64encode(data).decode("ascii")
 
 
 def with_frames(manifest: dict) -> dict:
     for case in manifest["cases"]:
+        if case["clip"]["path"] == "@synthetic-clip":
+            case["clip"]["path"] = synthetic_clip()
         for end in ("before", "after"):
             image = case[end]["image"]
             if image.startswith("@synthetic-frame:"):
@@ -69,6 +76,7 @@ def main() -> None:
     reid = load("reid_manifest.json")
     reid["manifest"] = with_frames(reid["manifest"])
     pages = {
+        "dispatch.html": theme.render_dispatch_page(),
         "judge.html": theme.render_judge_page(),
         "reid.html": theme.render_reid_page(reid["manifest"], reid["sha"]),
         "hub.html": theme.render_hub(snapshot, judge, previous_hub="index-20261120.html"),
@@ -76,6 +84,10 @@ def main() -> None:
     }
     for name, document in pages.items():
         (OUT / name).write_text(body_of(document), encoding="utf-8")
+    (OUT / "stadium-ref.html").write_text(
+        theme.stadium_reference_svg(show_badges=True, view_box="326 46 628 628") + "\n",
+        encoding="utf-8",
+    )
     print(f"wrote {len(pages)} page shells to {OUT.relative_to(ROOT)}/")
 
 

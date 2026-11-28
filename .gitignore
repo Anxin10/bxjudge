@@ -37,3 +37,4 @@ rust/
 node_modules/
 storybook-static/
 storybook/generated/
+storybook/local/

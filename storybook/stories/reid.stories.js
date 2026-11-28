@@ -27,14 +27,19 @@ function storage(value) {
   };
 }
 
+// Saved versions live only for this story render, so a save shows up in the version list
+// (like the real server) and is gone on the next story load. Nothing is written anywhere.
 function routes({ snapshots = [], saveFails = false } = {}) {
+  const list = [...snapshots];
   return (path, init) => {
-    if (path === 'saved') return { body: { snapshots } };
+    if (path === 'saved') return { body: { snapshots: list } };
     if (path === 'save' && init.method === 'POST') {
       if (saveFails) return { status: 500, body: { error: '模擬：專案資料夾無法寫入' } };
       const payload = JSON.parse(init.body);
-      return { body: { saved: true, sha256: savedSha, filename: 'reid-labels-synthetic.json',
-        reviewed_cases: payload.cases.filter((c) => c.reviewed).length } };
+      const sha256 = (list.length + 1).toString(16).repeat(64).slice(0, 64);
+      const reviewed_cases = payload.cases.filter((c) => c.reviewed).length;
+      list.unshift({ sha256, reviewed_cases, payload });
+      return { body: { saved: true, sha256, filename: `reid-labels-synthetic-${list.length}.json`, reviewed_cases } };
     }
     return undefined;
   };

@@ -1,6 +1,6 @@
 // Runs a workbench page script against a page shell inside a story.
 // The page scripts run their setup at import time, so each story loads a fresh copy
-// (blob URL) and removes the window/document listeners the previous story added.
+// (blob URL) and removes the window/document listeners and intervals the previous story added.
 
 const tracked = [];
 for (const target of [window, document]) {
@@ -10,11 +10,23 @@ for (const target of [window, document]) {
     return add(type, listener, options);
   };
 }
-const realFetch = window.fetch.bind(window);
+const intervals = [];
+const realSetInterval = window.setInterval.bind(window);
+window.setInterval = (fn, delay, ...args) => {
+  const id = realSetInterval(fn, delay, ...args);
+  intervals.push(id);
+  return id;
+};
+
+/** The browser's own fetch; stories that read real local files use this, not the mock. */
+export const realFetch = window.fetch.bind(window);
 
 function reset() {
   for (const [target, type, listener, options] of tracked.splice(0)) {
     target.removeEventListener(type, listener, options);
+  }
+  for (const id of intervals.splice(0)) {
+    clearInterval(id);
   }
   window.fetch = realFetch;
   history.replaceState(null, '', location.pathname + location.search);
@@ -28,20 +40,67 @@ function respond(result) {
   });
 }
 
+function parseLogBody(raw) {
+  if (typeof raw !== 'string') return raw ? '[binary]' : undefined;
+  try { return JSON.parse(raw); } catch { return raw; }
+}
+
 /**
- * routes(path, init) → {status?, body} | Promise<…> | undefined (404).
- * `path` is the request path relative to the page, e.g. 'index.json', 'data/<key>.json', 'save'.
+ * routes(path, init, url) → {status?, body} | Promise<…> | undefined (404).
+ * `path` is the request path relative to the page, e.g. 'index.json', 'data/x.json';
+ * server API calls keep their absolute path, e.g. '/api/dispatch/jobs'.
  */
+export function requestPath(url, baseURI = document.baseURI) {
+  if (url.pathname.startsWith('/api/')) return decodeURIComponent(url.pathname);
+  const base = new URL('.', baseURI).pathname;
+  return decodeURIComponent(url.pathname.startsWith(base) ? url.pathname.slice(base.length) : url.pathname);
+}
+
 function mockFetch(routes, log) {
   window.fetch = async (input, init = {}) => {
     const url = new URL(typeof input === 'string' ? input : input.url, document.baseURI);
-    const base = new URL('.', document.baseURI).pathname;
-    const path = decodeURIComponent(url.pathname.startsWith(base) ? url.pathname.slice(base.length) : url.pathname);
-    log?.push({ method: init.method || 'GET', path, body: init.body ? JSON.parse(init.body) : undefined });
-    const result = await routes(path, init);
+    const path = requestPath(url);
+    log?.push({ method: init.method || 'GET', path, search: url.search, body: parseLogBody(init.body) });
+    const result = await routes(path, init, url);
     if (result === undefined) return respond({ status: 404, body: { error: `${path} not mocked` } });
     return respond(result);
   };
+}
+
+// Workbench links point at server paths. Inside Storybook they open the matching story instead;
+// pages without a story only show a notice (they would otherwise 404 or nest Storybook in itself).
+const LINK_STORIES = {
+  '/': '工作台-總覽--有判定-run',
+  '/dispatch/': '工作台-選片推論--雲端硬碟選片與推論佇列',
+  '/judge/': '工作台-回合裁判--待覆核',
+  '/reid-review/': '工作台-斷點核對--空白草稿',
+};
+
+function openStory(storyId) {
+  const inManager = window.parent !== window;
+  const target = inManager
+    ? `${window.parent.location.pathname}?path=/story/${encodeURIComponent(storyId)}`
+    : `${location.pathname}?viewMode=story&id=${encodeURIComponent(storyId)}`;
+  (inManager ? window.parent : window).location.href = target;
+}
+
+function routeLinks(root) {
+  root.addEventListener('click', (event) => {
+    const a = event.target.closest?.('a[href]');
+    if (!a || a.target === '_blank' || a.hasAttribute('download')) return;
+    const href = a.getAttribute('href');
+    if (!href.startsWith('/') || href.startsWith('//')) return;
+    event.preventDefault();
+    const storyId = LINK_STORIES[new URL(href, location.origin).pathname];
+    if (storyId) return openStory(storyId);
+    const note = document.createElement('div');
+    note.className = 'bx-story-note';
+    note.textContent = `Storybook 沒有 ${href} 這一頁；請在本機工作台開啟。`;
+    note.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:9999;'
+      + 'padding:10px 16px;border-radius:10px;background:#1d2f4f;color:#f1e6d2;border:1px solid #d9a441;';
+    document.body.appendChild(note);
+    setTimeout(() => note.remove(), 2400);
+  });
 }
 
 /**
@@ -57,6 +116,7 @@ export function page(shell, opts = {}) {
   const root = document.createElement('div');
   root.className = 'bx-story';
   root.innerHTML = shell;
+  routeLinks(root);
   if (opts.routes) mockFetch(opts.routes, (window.__bxRequests = []));
   if (opts.hash) history.replaceState(null, '', '#' + encodeURIComponent(opts.hash));
   // Run once the story root is attached: the scripts look elements up by id.
