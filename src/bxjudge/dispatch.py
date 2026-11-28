@@ -35,7 +35,7 @@ FOLDER_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{9,119}$")
 BATCH_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 LOG_DONE_RE = re.compile(r"^INFO\s+\S+\.mp4:\s+processing\s+", re.MULTILINE)
 
-EXPERIMENT_KEYS = ("e1", "e1b", "e1c", "e1d", "e4", "e4b", "e4c", "e9", "vlm")
+EXPERIMENT_KEYS = ("e1", "e1b", "e1c", "e1d", "e4", "e4b", "e4c", "e9", "e11", "e12", "e13", "vlm")
 
 
 def _rclone_env() -> dict[str, str]:
@@ -150,6 +150,13 @@ def build_experiment_configs(
     ident["release_clock_trim_enabled"] = bool(flags["e1c"])
     ident["phase_release_evidence_enabled"] = bool(flags["e1d"])
     ident["geometry_window_from_landing_enabled"] = bool(flags["e1d"])
+    ident["identity_relink_enabled"] = bool(flags["e11"])
+    ident["geometry_window_from_battle_start_enabled"] = bool(flags["e12"])
+    ident["tiered_review_enabled"] = bool(flags["e13"])
+    if flags["e12"]:
+        # Settings the E12 dev runs used with E1 gap bridging (playback seconds / px).
+        dyn["conditional_gap_max_s"] = 2.0
+        dyn["conditional_gap_max_error_px"] = 8.0
 
     ff_src = "finish_fusion_enabled.yaml" if flags["e4"] else "finish_fusion.yaml"
     ff = yaml.safe_load((repo_config_dir / ff_src).read_text(encoding="utf-8"))

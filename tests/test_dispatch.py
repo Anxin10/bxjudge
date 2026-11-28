@@ -317,3 +317,16 @@ def test_view_runs_listed_and_resolved(tmp_path):
         dp.DispatchManager(tmp_path / "runs2", view_runs=[run, run])
     with pytest.raises(ValueError):
         dp.DispatchManager(tmp_path / "runs3", view_runs=[tmp_path / "exp"])  # no rounds.json
+
+
+def test_all_on_turns_on_e11_to_e13(tmp_path):
+    flags = dp.resolve_flags(preset="all_on")
+    assert flags["e11"] and flags["e12"] and flags["e13"] and not flags["vlm"]
+    written = dp.build_experiment_configs(tmp_path, flags)
+    ident = yaml.safe_load(written["identity"].read_text(encoding="utf-8"))
+    assert ident["identity_relink_enabled"] and ident["tiered_review_enabled"]
+    assert ident["geometry_window_from_battle_start_enabled"]
+    dyn = yaml.safe_load(written["dynamic_calibration"].read_text(encoding="utf-8"))
+    assert dyn["conditional_gap_max_s"] == 2.0 and dyn["conditional_gap_max_error_px"] == 8.0
+    stable = dp.resolve_flags()
+    assert not any(stable[k] for k in ("e11", "e12", "e13"))

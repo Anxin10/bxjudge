@@ -259,7 +259,7 @@ def render_dispatch_page() -> str:
     <div class="preset-row controls-row">
      <span class="muted">推論模式</span>
      <button type="button" class="preset-btn active" data-preset="stable">穩定預設（Production）</button>
-     <button type="button" class="preset-btn" data-preset="all_on">實驗全開（E1~E4c+E9）</button>
+     <button type="button" class="preset-btn" data-preset="all_on">實驗全開（E1~E13）</button>
     </div>
     <details id="adv-flags">
      <summary>展開進階實驗與 VLM 開關</summary>
@@ -272,6 +272,9 @@ def render_dispatch_page() -> str:
       <label><input type="checkbox" data-flag="e4b"> E4b 停轉前連續觀察防護</label>
       <label><input type="checkbox" data-flag="e4c"> E4c 傾倒形變／嚴格靜止閘門</label>
       <label><input type="checkbox" data-flag="e9"> E9 開頭遮擋往後找場地</label>
+      <label><input type="checkbox" data-flag="e11"> E11 全程身分接回（顏色＋軌跡）</label>
+      <label><input type="checkbox" data-flag="e12"> E12 比賽起點／落地備援</label>
+      <label><input type="checkbox" data-flag="e13"> E13 分級覆核</label>
       <label><input type="checkbox" data-flag="vlm"> 開啟本地 Ollama VLM 覆核註記</label>
      </div>
     </details>

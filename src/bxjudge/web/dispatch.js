@@ -2,7 +2,7 @@
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-const EXP_FLAGS = ['e1', 'e1b', 'e1c', 'e1d', 'e4', 'e4b', 'e4c', 'e9', 'vlm'];
+const EXP_FLAGS = ['e1', 'e1b', 'e1c', 'e1d', 'e4', 'e4b', 'e4c', 'e9', 'e11', 'e12', 'e13', 'vlm'];
 const STATUS_LABEL = {
   uploading: ['傳片中', 'c-gold'],
   queued: ['排隊中', 'c-purple'],
