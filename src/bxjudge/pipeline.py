@@ -116,6 +116,7 @@ from .timebase import (
 )
 from .track import track_frames
 from .trajectory_video import load_video_policy
+from .identity_relink import load_relink_policy, relink_round
 from .two_bey_integration import (
     appearance_descriptor,
     infer_opponent_side,
@@ -507,10 +508,14 @@ def judge_video(
         native_tracks=list(tracks)
         side_hints = {}
         geometry_evidence = None
+        relink_policy = None
         if geometry is not None:
             phase_policy = converted(load_launch_policy())
             required_anchor_frames = launch_sample_count(phase_policy["held_s"], info.fps)
             identity_policy = load_identity_policy(identity_config)
+            relink_policy = (
+                load_relink_policy() if identity_policy["identity_relink_enabled"] else None
+            )
             anchors = anchor_sides(
                 tracks, normalize_tracks(tracks, geometry.samples), c,
                 required_frames=required_anchor_frames,
@@ -592,6 +597,8 @@ def judge_video(
                     observation['adjudication_eligible'] = (
                         observation['frame'], tuple(observation['box']), observation['score']
                     ) in phase_keys
+                if relink_policy is not None:
+                    relink_round(physical, appearances, info.fps, c.frame_size, relink_policy)
                 physical_rounds[number]=physical
                 adjudication_rounds[number]=[Track(t.track_id,t.cls,[d for d in t.dets
                     if (d.frame,tuple(d.box),d.score) in phase_keys
@@ -885,6 +892,13 @@ def judge_video(
                                 None, None, None, 0.0,
                                 [*finish.reasons, "identity_pair_evidence_after_candidate"],
                             )
+                    relinked = physical_rounds[number].record.get('identity_relink')
+                    if relinked:
+                        # Evidence only: a weak relink is visible, it does not block the verdict.
+                        dynamic_notes.append('identity_relinked')
+                        for kind in ('forced', 'trajectory', 'colour', 'dropped'):
+                            if relinked['decisions'].get(kind):
+                                dynamic_notes.append(f"identity_relink_{kind}:{relinked['decisions'][kind]}")
                     unknown_since = physical_rounds[number].record['identity_unknown_since']
                     if any(e['decision'] == 'recovered' for e in physical_rounds[number].record['identity_merge_episodes']):
                         dynamic_notes.append('identity_recovered_after_merge')

@@ -17,3 +17,7 @@ phase_release_evidence_enabled: false
 # round (both sides' landings known), not from setup/launch frames. Without
 # both landings the whole round still counts.
 geometry_window_from_landing_enabled: false
+# E11: offline identity relink after every break (collision, loss of any length,
+# stray boxes). Colour vs each top's launch profile plus trajectory continuity;
+# identical colours fall back to trajectory only. Parameters: identity_relink.yaml.
+identity_relink_enabled: false

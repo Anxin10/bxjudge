@@ -26,7 +26,11 @@ def load_identity_policy(path=DEFAULT_IDENTITY_CONFIG):
         "release_clock_trim_enabled",
         "phase_release_evidence_enabled",
         "geometry_window_from_landing_enabled",
+        "identity_relink_enabled",
     )
+    # E11 switch is optional so older identity configs stay valid (absent = off).
+    if isinstance(value, dict):
+        value.setdefault("identity_relink_enabled", False)
     required = {
         "context_wait_s",
         "body_duplicate_overlap_min",

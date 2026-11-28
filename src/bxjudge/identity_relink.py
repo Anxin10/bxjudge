@@ -1,0 +1,364 @@
+"""E11: carry each top's identity through every break of a round (off by default).
+
+The online two-top tracker marks an identity unknown for the rest of the round after
+an unresolved collision or a loss of more than ``reacquire_min_gap_s``, and leaves
+extra boxes unassigned. This offline pass, run once per round, repairs that:
+
+1. Cut both tops' observations into pieces at every identity break and every gap.
+   The pieces before each top's first break are trusted; their first frames give
+   that top's colour profile (recorded right after launch, tied to its launch side).
+2. Boxes the tracker could not assign become candidate pieces too.
+3. A beam search labels every later piece with one of the two tops, or drops it
+   as a stray box, minimising one global cost (offline tracklet association, as in
+   StrongSORT's AFLink and GTA):
+   - colour: distance to the top's launch profile, weighted by how different the
+     two profiles are (identical colours give colour no weight at all);
+   - trajectory: how plausibly the piece continues from where that top was last
+     seen, with a tolerance that grows with the gap.
+4. The round's tracks are rebuilt and every relink keeps its evidence
+   (colour / trajectory / forced / dropped) for the judge view.
+
+X/B still comes only from the launch side; colour only recognises "the same top".
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+import yaml
+
+from .config import config_loader
+from .types import Detection, Track
+
+DEFAULT_CONFIG = Path(__file__).resolve().parents[2] / "config/identity_relink.yaml"
+CANDIDATE_REASONS = {"unassigned_two_target_capacity_or_gate"}
+KEYS = {
+    "piece_gap_s": (0.0, 60.0),
+    "profile_frames": (1, 1000),
+    "piece_colour_frames": (1, 1000),
+    "colour_weight": (0.0, 100.0),
+    "colour_sep_low": (0.0, 1.0),
+    "colour_sep_high": (0.0, 1.0),
+    "motion_weight": (0.0, 100.0),
+    "motion_base_ratio": (0.0, 10.0),
+    "motion_speed_ratio_per_s": (0.0, 100.0),
+    "motion_velocity_horizon_s": (0.0, 10.0),
+    "motion_cost_cap": (0.0, 1000.0),
+    "drop_cost_tracked": (0.0, 1000.0),
+    "drop_cost_candidate": (0.0, 1000.0),
+    "overlap_tolerance_frames": (0, 1000),
+    "beam_width": (1, 100000),
+    "forced_margin": (0.0, 1000.0),
+}
+INT_KEYS = {"profile_frames", "piece_colour_frames", "overlap_tolerance_frames", "beam_width"}
+
+
+@config_loader
+def load_relink_policy(path=DEFAULT_CONFIG) -> dict:
+    p = yaml.safe_load(Path(path).read_text())
+    if not isinstance(p, dict) or set(p) != set(KEYS):
+        raise ValueError("identity relink policy needs exactly: " + ", ".join(sorted(KEYS)))
+    for key, (low, high) in KEYS.items():
+        v = p[key]
+        if key in INT_KEYS:
+            ok = type(v) is int and low <= v <= high
+        else:
+            ok = type(v) in (int, float) and math.isfinite(v) and low <= v <= high
+        if not ok:
+            raise ValueError(f"invalid identity relink value: {key}")
+    if p["colour_sep_low"] >= p["colour_sep_high"]:
+        raise ValueError("colour_sep_low must be below colour_sep_high")
+    return p
+
+
+def bhattacharyya(a: np.ndarray, b: np.ndarray) -> float:
+    """Distance between two normalised histograms: 0 identical, 1 disjoint."""
+    bc = float(np.sum(np.sqrt(np.clip(a, 0, None) * np.clip(b, 0, None))))
+    return math.sqrt(max(0.0, 1.0 - min(1.0, bc)))
+
+
+def _hist(value) -> np.ndarray | None:
+    if value is None:
+        return None
+    h = np.asarray(value, dtype=float).reshape(-1)
+    total = h.sum()
+    return h / total if total > 0 else None
+
+
+def _centre(box) -> np.ndarray:
+    return np.array([(box[0] + box[2]) / 2, (box[1] + box[3]) / 2], dtype=float)
+
+
+@dataclass
+class Piece:
+    index: int
+    dets: list[dict]  # observation dicts, sorted by frame
+    origin: str  # "tracked" or "candidate"
+    source_entity: int | None  # tracked pieces: the tracker's entity
+    fixed: int | None = None  # label for trusted pieces
+    colour: np.ndarray | None = None
+    start: int = field(init=False)
+    end: int = field(init=False)
+
+    def __post_init__(self):
+        self.start = self.dets[0]["frame"]
+        self.end = self.dets[-1]["frame"]
+
+    def head(self) -> np.ndarray:
+        return _centre(self.dets[0]["box"])
+
+    def tail(self) -> np.ndarray:
+        return _centre(self.dets[-1]["box"])
+
+    def velocity(self, fps: float, horizon_frames: int) -> np.ndarray:
+        """Pixels per frame over the piece's last ``horizon_frames``."""
+        last = self.dets[-1]
+        first = next((d for d in self.dets if d["frame"] >= last["frame"] - horizon_frames), last)
+        span = last["frame"] - first["frame"]
+        if span <= 0:
+            return np.zeros(2)
+        return (_centre(last["box"]) - _centre(first["box"])) / span
+
+
+def _split(dets: list[dict], breaks: set[int], gap_frames: int) -> list[list[dict]]:
+    pieces, current = [], []
+    for d in dets:
+        if current and (d["frame"] in breaks or d["frame"] - current[-1]["frame"] > gap_frames):
+            pieces.append(current)
+            current = []
+        current.append(d)
+    if current:
+        pieces.append(current)
+    return pieces
+
+
+def _piece_colour(dets, appearances, limit) -> np.ndarray | None:
+    hists = [
+        h for h in (_hist(appearances.get((d["frame"], tuple(d["box"])))) for d in dets[:limit])
+        if h is not None
+    ]
+    if not hists:
+        return None
+    return np.median(np.stack(hists), axis=0)
+
+
+def build_pieces(record: dict, entities: list[int], appearances: dict, fps: float, policy: dict):
+    """Cut a round into pieces. Returns (pieces, profiles by entity)."""
+    gap = max(1, round(policy["piece_gap_s"] * fps))
+    unknown_since = {int(k): v for k, v in record.get("identity_unknown_since", {}).items()}
+    intervals = {int(k): v for k, v in record.get("identity_unknown_intervals", {}).items()}
+    reacquired = {}
+    for r in record.get("reacquisitions", []):
+        reacquired.setdefault(r.get("entity_id"), set()).add(r["frame"])
+    pieces: list[Piece] = []
+    profiles: dict[int, np.ndarray | None] = {}
+    for track_id in entities:
+        dets = sorted(
+            (o for o in record["observations"] if o.get("_track_id") == track_id),
+            key=lambda o: o["frame"],
+        )
+        if not dets:
+            continue
+        breaks = {start for start, _end in intervals.get(track_id, [])}
+        breaks |= {end + 1 for _start, end in intervals.get(track_id, [])}
+        if track_id in unknown_since:
+            breaks.add(unknown_since[track_id])
+        # Reacquisitions are logged with the tracker's own entity id.
+        breaks |= reacquired.get(dets[0].get("entity_id"), set())
+        first_break = min(breaks) if breaks else None
+        for chunk in _split(dets, breaks, gap):
+            trusted = first_break is None or chunk[-1]["frame"] < first_break
+            piece = Piece(len(pieces), chunk, "tracked", track_id, fixed=track_id if trusted else None)
+            pieces.append(piece)
+        head = [d for d in dets if first_break is None or d["frame"] < first_break]
+        profiles[track_id] = _piece_colour(head or dets, appearances, policy["profile_frames"])
+    candidates = [
+        u for u in record.get("unassigned", [])
+        if u.get("reason") in CANDIDATE_REASONS
+    ]
+    by_native: dict = {}
+    for u in sorted(candidates, key=lambda u: u["frame"]):
+        by_native.setdefault(u.get("native_id"), []).append(u)
+    for dets in by_native.values():
+        for chunk in _split(dets, set(), gap):
+            pieces.append(Piece(len(pieces), chunk, "candidate", None))
+    for piece in pieces:
+        piece.colour = _piece_colour(piece.dets, appearances, policy["piece_colour_frames"])
+    pieces.sort(key=lambda p: (p.start, p.end, p.index))
+    return pieces, profiles
+
+
+@dataclass
+class _State:
+    cost: float
+    labels: dict  # piece index -> label (track id) or None (dropped)
+    last: dict  # label -> Piece
+    detail: dict  # piece index -> (colour_cost, motion_cost)
+
+
+def _motion_cost(prev: Piece, piece: Piece, fps, diagonal, policy) -> float:
+    horizon = max(1, round(policy["motion_velocity_horizon_s"] * fps))
+    gap_frames = max(0, piece.start - prev.end)
+    coast = min(gap_frames, horizon)
+    predicted = prev.tail() + prev.velocity(fps, horizon) * coast
+    distance = float(np.linalg.norm(piece.head() - predicted)) / diagonal
+    allow = policy["motion_base_ratio"] + policy["motion_speed_ratio_per_s"] * gap_frames / fps
+    return min(distance / max(allow, 1e-9), policy["motion_cost_cap"])
+
+
+def relink(pieces, profiles, labels, fps, frame_size, policy):
+    """Beam search over piece labels. Returns the best state and the colour trust."""
+    diagonal = math.hypot(*frame_size)
+    a, b = labels
+    pa, pb = profiles.get(a), profiles.get(b)
+    separation = bhattacharyya(pa, pb) if pa is not None and pb is not None else 0.0
+    low, high = policy["colour_sep_low"], policy["colour_sep_high"]
+    trust = min(1.0, max(0.0, (separation - low) / (high - low)))
+    tol = policy["overlap_tolerance_frames"]
+    beam = [_State(0.0, {}, {}, {})]
+    for piece in pieces:
+        options = [piece.fixed] if piece.fixed is not None else [a, b, None]
+        nxt = []
+        for state in beam:
+            for label in options:
+                if label is None:
+                    drop = policy["drop_cost_tracked"] if piece.origin == "tracked" else policy["drop_cost_candidate"]
+                    nxt.append(_State(state.cost + drop, {**state.labels, piece.index: None},
+                                      state.last, {**state.detail, piece.index: (None, None)}))
+                    continue
+                prev = state.last.get(label)
+                if prev is not None and piece.start <= prev.end - tol:
+                    continue  # one top cannot be in two places at once
+                colour = 0.0
+                if trust > 0 and piece.colour is not None and profiles.get(label) is not None:
+                    colour = trust * bhattacharyya(piece.colour, profiles[label])
+                motion = _motion_cost(prev, piece, fps, diagonal, policy) if prev is not None else 0.0
+                cost = 0.0 if piece.fixed is not None else (
+                    policy["colour_weight"] * colour + policy["motion_weight"] * motion)
+                last = {**state.last, label: piece} if prev is None or piece.end >= prev.end else state.last
+                nxt.append(_State(state.cost + cost, {**state.labels, piece.index: label}, last,
+                                  {**state.detail, piece.index: (colour, motion)}))
+        if not nxt:
+            continue
+        nxt.sort(key=lambda s: s.cost)
+        beam = nxt[: policy["beam_width"]]
+    return beam[0], trust, separation
+
+
+def _evidence(piece, pieces, best, labels, fps, frame_size, profiles, trust, policy):
+    """Why the piece got its label: compare with the other top at the same point."""
+    label = best.labels.get(piece.index)
+    if piece.fixed is not None:
+        return {"decision": "launch_trusted"}
+    if label is None:
+        return {"decision": "dropped"}
+    other = labels[1] if label == labels[0] else labels[0]
+    colour, motion = best.detail[piece.index]
+    diagonal = math.hypot(*frame_size)
+    other_colour = 0.0
+    if trust > 0 and piece.colour is not None and profiles.get(other) is not None:
+        other_colour = trust * bhattacharyya(piece.colour, profiles[other])
+    # The other top's latest piece that ended before this one started.
+    prev_other = max(
+        (q for q in pieces
+         if q.index != piece.index and best.labels.get(q.index, q.fixed) == other and q.end < piece.start),
+        key=lambda q: q.end,
+        default=None,
+    )
+    other_motion = (
+        _motion_cost(prev_other, piece, fps, diagonal, policy) if prev_other is not None else motion
+    )
+    colour_margin = policy["colour_weight"] * (other_colour - colour)
+    motion_margin = policy["motion_weight"] * (other_motion - motion)
+    margin = colour_margin + motion_margin
+    if margin < policy["forced_margin"]:
+        method = "forced"
+    elif colour_margin >= motion_margin:
+        method = "colour"
+    else:
+        method = "trajectory"
+    return {"decision": method, "margin": round(margin, 4),
+            "colour_margin": round(colour_margin, 4), "motion_margin": round(motion_margin, 4)}
+
+
+def relink_round(physical, appearances: dict, fps: float, frame_size, policy: dict):
+    """Rewrite one PhysicalRound in place; returns the relink summary (or None)."""
+    record = physical.record
+    if record.get("segment_status") != "paired_observations" or len(physical.tracks) != 2:
+        return None
+    labels = [t.track_id for t in physical.tracks]
+    # The record keeps tracker entity ids; tracks use id_offset + entity id.
+    entity_ids = sorted({o["entity_id"] for o in record["observations"]})
+    if len(entity_ids) != 2:
+        return None
+    id_offset = labels[0] - entity_ids[0] if labels[0] - entity_ids[0] == labels[1] - entity_ids[1] else None
+    if id_offset is None:
+        return None
+    for o in record["observations"]:
+        o["_track_id"] = id_offset + o["entity_id"]
+    pieces, profiles = build_pieces(record, labels, appearances, fps, policy)
+    for o in record["observations"]:
+        o.pop("_track_id", None)
+    if not any(p.fixed is not None for p in pieces):
+        return None
+    best, trust, separation = relink(pieces, profiles, labels, fps, frame_size, policy)
+    evidence = []
+    by_label = {label: [] for label in labels}
+    absorbed, dropped = set(), set()
+    for piece in pieces:
+        label = best.labels.get(piece.index, piece.fixed)
+        info = _evidence(piece, pieces, best, labels, fps, frame_size, profiles, trust, policy)
+        evidence.append({
+            "piece": piece.index, "origin": piece.origin, "from_track": piece.source_entity,
+            "to_track": label, "start_frame": piece.start, "end_frame": piece.end,
+            "frames": len(piece.dets), **info,
+        })
+        if label is None:
+            if piece.origin == "candidate":
+                dropped.update((d["frame"], tuple(d["box"])) for d in piece.dets)
+            continue
+        if piece.origin == "candidate":
+            absorbed.update((d["frame"], tuple(d["box"])) for d in piece.dets)
+        by_label[label].extend(piece.dets)
+    new_observations = []
+    for label in labels:
+        seen = {}
+        for d in sorted(by_label[label], key=lambda d: (d["frame"], -d.get("score", 0))):
+            seen.setdefault(d["frame"], d)
+        for d in seen.values():
+            new_observations.append({**d, "entity_id": label - id_offset, "identity_valid": True})
+    new_observations.sort(key=lambda d: (d["frame"], d["entity_id"]))
+    physical.tracks[:] = [
+        Track(label, "bey", [
+            Detection(d["frame"], "bey", tuple(d["box"]), d["score"])
+            for d in new_observations if d["entity_id"] == label - id_offset
+        ])
+        for label in labels
+    ]
+    remaining = []
+    for u in record.get("unassigned", []):
+        key = (u["frame"], tuple(u["box"]))
+        if key in absorbed:
+            continue
+        if key in dropped:
+            u = {**u, "adjudication_eligible": False, "relink": "dropped_stray_box"}
+        remaining.append(u)
+    record["unassigned"] = remaining
+    record["observations"] = new_observations
+    record["identity_unknown_since"] = {}
+    record["identity_unknown_intervals"] = {}
+    counts = {}
+    for e in evidence:
+        counts[e["decision"]] = counts.get(e["decision"], 0) + 1
+    summary = {
+        "method": "offline_piece_beam_search",
+        "colour_profile_separation": round(separation, 4),
+        "colour_trust": round(trust, 4),
+        "decisions": counts,
+        "pieces": evidence,
+    }
+    record["identity_relink"] = summary
+    return summary

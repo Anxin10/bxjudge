@@ -1,0 +1,36 @@
+# E11 identity relink (used only when identity.yaml has identity_relink_enabled: true).
+# Physical defaults, not fitted to holdout or identity-test; tune on the dev set only.
+
+# A tracked top unseen for longer than this starts a new piece.
+piece_gap_s: 0.25
+# Launch colour profile: median histogram of each top's first trusted frames.
+profile_frames: 15
+# Colour of a later piece: median of its first frames.
+piece_colour_frames: 30
+
+# Colour cost = trust * Bhattacharyya distance to the top's launch profile.
+# trust rises from 0 (profiles closer than colour_sep_low: same-looking tops,
+# trajectory decides alone) to 1 (profiles at least colour_sep_high apart).
+colour_weight: 2.0
+colour_sep_low: 0.15
+colour_sep_high: 0.45
+
+# Trajectory cost = distance from where the top was predicted to be, divided by
+# (motion_base_ratio + motion_speed_ratio_per_s * gap seconds) of the frame
+# diagonal: the longer the gap, the more the top may have moved. Capped.
+motion_weight: 1.0
+motion_base_ratio: 0.05
+motion_speed_ratio_per_s: 0.5
+motion_velocity_horizon_s: 0.1
+motion_cost_cap: 4.0
+
+# Dropping a piece as a stray box: expensive for the tracker's own pieces,
+# cheap for boxes the tracker could not assign.
+drop_cost_tracked: 6.0
+drop_cost_candidate: 0.8
+
+# Pieces of one top may touch by this many frames (box hand-over).
+overlap_tolerance_frames: 1
+beam_width: 64
+# Below this cost margin over the other top the relink is recorded as "forced".
+forced_margin: 0.2
