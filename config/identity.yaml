@@ -21,3 +21,11 @@ geometry_window_from_landing_enabled: false
 # stray boxes). Colour vs each top's launch profile plus trajectory continuity;
 # identical colours fall back to trajectory only. Parameters: identity_relink.yaml.
 identity_relink_enabled: false
+# E12: when both landings are not observed, count missing stadium geometry from the
+# frame by which both tops have been seen inside the battle area (launch-reference
+# zones) instead of from the round start: launch hands over the rail are not battle.
+geometry_window_from_battle_start_enabled: false
+# E13: tiered review. Advisory notes (config/review_policy.yaml) no longer force review;
+# id_swap_risk does not lower confidence when E11 relinked the round; track_evidence_gap
+# does only for gaps over the policy's physical-time minimum.
+tiered_review_enabled: false

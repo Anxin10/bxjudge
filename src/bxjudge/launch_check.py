@@ -14,7 +14,7 @@ import cv2
 import numpy as np
 
 from bxjudge.config import Thresholds
-from bxjudge.geometry import boxes_touch, is_abrupt_change, point_in_polygon, velocities
+from bxjudge.geometry import box_center, boxes_touch, is_abrupt_change, point_in_polygon, velocities, zone_of
 from bxjudge.landing import find_settles
 from bxjudge.types import (
     AirState,
@@ -223,11 +223,25 @@ class LaunchAnalysis:
     deadlines: dict[Side, int | None] | None = None
 
 
+def inside_run_end(track: Track, c: Calibration, frames: int) -> int | None:
+    """Last frame of the first run of ``frames`` consecutive observed frames whose box
+    centre is inside the battle area, or None (E12 landing fallback)."""
+    run, previous = 0, None
+    for d in sorted(track.dets, key=lambda d: d.frame):
+        inside = zone_of(box_center(d.box), c) == 'battle_area'
+        run = run + 1 if inside and previous == d.frame - 1 and run else (1 if inside else 0)
+        previous = d.frame
+        if run >= frames:
+            return d.frame
+    return None
+
+
 def analyze_launch(bey_tracks: list[Track], launchers: list[Track], disp: dict[int, float], c: Calibration, th: Thresholds, fps: float, *, sides_override: dict[int, Side] | None = None,
                    release_frames: dict[int, int] | None = None,
                    motion_unknown_reason: str | None = None,
                    unobserved_frames: set[int] | None = None,
-                   round_start: int | None = None) -> LaunchAnalysis:
+                   round_start: int | None = None,
+                   floor_fallback_frames: int | None = None) -> LaunchAnalysis:
     """Combine launch evidence without choosing between missing/duplicate side tracks.
 
     The missing-landing cap bounds the search for battle-area settling. Within that
@@ -284,6 +298,13 @@ def analyze_launch(bey_tracks: list[Track], launchers: list[Track], disp: dict[i
     }
     physical_floor = {tid: next((f for f, z in settles if z == 'battle_area'), None)
                       for tid, settles in all_episodes.items()}
+    if floor_fallback_frames:
+        # E12: no settle observed (a spinning top rarely holds still). The top is on the
+        # floor once its centre has stayed inside the battle area this long; until then
+        # it may still be airborne. Bounds the air-collision window only.
+        for t in valid:
+            if physical_floor.get(t.track_id) is None:
+                physical_floor[t.track_id] = inside_run_end(t, c, floor_fallback_frames)
     landing_frame = dict.fromkeys(_SIDES)
     landing_zone = dict.fromkeys(_SIDES)
     landed = dict.fromkeys(_SIDES, None if clocked else False)

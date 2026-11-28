@@ -165,3 +165,18 @@ def test_bhattacharyya_bounds():
     a = np.array(RED) / sum(RED)
     assert bhattacharyya(a, a) == pytest.approx(0.0, abs=1e-6)
     assert bhattacharyya(np.array([1.0, 0, 0, 0]), np.array([0, 0, 0, 1.0])) == pytest.approx(1.0)
+
+
+def test_border_truncated_stray_is_dropped(policy):
+    # A box cut by the frame border far from both tops (a hand at the edge) is a stray.
+    o = [obs(f, 400 + f, 300, 0, 1) for f in range(60)] + [obs(f, 900, 400, 1, 2) for f in range(60)]
+    edge = [{"frame": f, "box": [0.0, 300.0, 18.0, 360.0], "score": 0.5, "native_id": 55,
+             "reason": "border_truncated_object_unverified", "adjudication_eligible": True}
+            for f in range(10, 20)]
+    app = colours(o, lambda x: RED if x["entity_id"] == 0 else BLUE)
+    for u in edge:
+        app[(u["frame"], tuple(u["box"]))] = np.array(GREEN)
+    physical = make_round(o, unassigned=edge)
+    relink_round(physical, app, FPS, SIZE, policy)
+    assert all(u["adjudication_eligible"] is False for u in physical.record["unassigned"])
+    assert track_of(physical, 15, 415) == OFFSET

@@ -533,3 +533,23 @@ def missing_geometry_start(start, end, landing_frame):
     if any(type(f) is not int or not start <= f <= end for f in frames):
         return start
     return min(frames)
+
+
+def battle_start_from_tracks(tracks, in_battle, start, end):
+    """First frame by which both tops have been seen inside the battle area (E12).
+
+    Fallback for ``missing_geometry_start`` when the landings were not observed:
+    each physical top's first detection inside the battle area (judged with the
+    launch-reference zones by ``in_battle(det)``) within the round; battle has begun
+    once both have arrived. ``None`` unless exactly two tops each arrive in the round.
+    """
+    if type(start) is not int or type(end) is not int or end < start:
+        raise ValueError("invalid round span")
+    firsts = []
+    for track in tracks:
+        frames = [d.frame for d in track.dets if start <= d.frame <= end and in_battle(d)]
+        if frames:
+            firsts.append(min(frames))
+    if len(tracks) != 2 or len(firsts) != 2:
+        return None
+    return max(firsts)

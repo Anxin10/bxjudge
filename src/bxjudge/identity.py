@@ -27,10 +27,14 @@ def load_identity_policy(path=DEFAULT_IDENTITY_CONFIG):
         "phase_release_evidence_enabled",
         "geometry_window_from_landing_enabled",
         "identity_relink_enabled",
+        "geometry_window_from_battle_start_enabled",
+        "tiered_review_enabled",
     )
-    # E11 switch is optional so older identity configs stay valid (absent = off).
+    # E11/E12 switches are optional so older identity configs stay valid (absent = off).
     if isinstance(value, dict):
         value.setdefault("identity_relink_enabled", False)
+        value.setdefault("geometry_window_from_battle_start_enabled", False)
+        value.setdefault("tiered_review_enabled", False)
     required = {
         "context_wait_s",
         "body_duplicate_overlap_min",

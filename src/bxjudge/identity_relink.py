@@ -34,7 +34,10 @@ from .config import config_loader
 from .types import Detection, Track
 
 DEFAULT_CONFIG = Path(__file__).resolve().parents[2] / "config/identity_relink.yaml"
-CANDIDATE_REASONS = {"unassigned_two_target_capacity_or_gate"}
+# Boxes the tracker left unassigned that the relink may absorb into a top or drop as
+# strays: over capacity / outside the gate, and boxes cut by the frame border (hands,
+# launchers, a top at the edge) that the tracker could not verify.
+CANDIDATE_REASONS = {"unassigned_two_target_capacity_or_gate", "border_truncated_object_unverified"}
 KEYS = {
     "piece_gap_s": (0.0, 60.0),
     "profile_frames": (1, 1000),

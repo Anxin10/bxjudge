@@ -79,6 +79,7 @@ from .launch_phase import (
     load_launch_policy,
     observe_launch_segments,
     prepare_launch_tracks,
+    battle_start_from_tracks,
     missing_geometry_start,
     trim_rounds_to_release,
 )
@@ -117,6 +118,7 @@ from .timebase import (
 from .track import track_frames
 from .trajectory_video import load_video_policy
 from .identity_relink import load_relink_policy, relink_round
+from .review_policy import is_advisory, load_review_policy, longest_gap_frames
 from .two_bey_integration import (
     appearance_descriptor,
     infer_opponent_side,
@@ -509,12 +511,16 @@ def judge_video(
         side_hints = {}
         geometry_evidence = None
         relink_policy = None
+        review_policy = None
         if geometry is not None:
             phase_policy = converted(load_launch_policy())
             required_anchor_frames = launch_sample_count(phase_policy["held_s"], info.fps)
             identity_policy = load_identity_policy(identity_config)
             relink_policy = (
                 load_relink_policy() if identity_policy["identity_relink_enabled"] else None
+            )
+            review_policy = (
+                load_review_policy() if identity_policy["tiered_review_enabled"] else None
             )
             anchors = anchor_sides(
                 tracks, normalize_tracks(tracks, geometry.samples), c,
@@ -730,6 +736,10 @@ def judge_video(
                 **({"motion_unknown_reason": "camera_handheld"} if handheld else {}),
                 **({"unobserved_frames": unobserved, "round_start": start}
                    if unobserved is not None else {}),
+                **({"floor_fallback_frames": max(1, round(
+                    0.25 * (timing.timeline.capture_fps if timing else info.fps)))}
+                   if geometry is not None
+                   and identity_policy["geometry_window_from_battle_start_enabled"] else {}),
             )
             launch, sides = analysis.check, analysis.sides
             counts = Counter(sides.values())
@@ -837,6 +847,21 @@ def judge_video(
                     # landings are required, else the whole round still counts.
                     # Auditable from the round's saved landing_X / landing_B.
                     geometry_start = missing_geometry_start(start, end, launch.landing_frame)
+                if (
+                    identity_policy["geometry_window_from_battle_start_enabled"]
+                    and geometry_start == start
+                    and number in physical_rounds
+                ):
+                    # E12: landings unobserved; battle starts once both tops are in.
+                    both_in = battle_start_from_tracks(
+                        physical_rounds[number].tracks,
+                        lambda d: zone_of(box_center(d.box), c) == "battle_area",
+                        start,
+                        end,
+                    )
+                    if both_in is not None:
+                        geometry_start = both_in
+                        dynamic_notes.append(f"geometry_window_from_battle_start@{both_in}")
                 missing = [
                     f for f in range(geometry_start, end + 1)
                     if geometry.samples[f].alignment is None or geometry.samples[f].status == "bridged"
@@ -949,6 +974,21 @@ def judge_video(
                     ]
                 )
             )
+            if review_policy is not None and finish.finish is not None:
+                # E13: undo the two blanket penalties where they do not apply.
+                relinked = number in physical_rounds and physical_rounds[number].record.get(
+                    "identity_relink")
+                if "id_swap_risk" in finish.reasons and relinked:
+                    finish.confidence /= th.id_swap_confidence_factor
+                if any(r.startswith("track_evidence_gap@") for r in finish.reasons):
+                    capture_fps = timing.timeline.capture_fps if timing else info.fps
+                    gap_s = max(
+                        longest_gap_frames((d.frame for d in t.dets), finish.frame) / capture_fps
+                        for t in battle_bey.values()
+                    )
+                    if gap_s <= review_policy["track_gap_penalty_min_s"]:
+                        finish.confidence /= th.track_gap_confidence_factor
+                finish.confidence = min(1.0, finish.confidence)
             # These explain observed evidence, while reversals remain review-required;
             # calibration_low_score is not among them: it always requires review (F-1).
             uncertainty = [
@@ -963,6 +1003,8 @@ def judge_video(
                         )
                     )
                     or note in ("X_stop_still", "B_stop_still")
+                    or (review_policy is not None
+                        and is_advisory(note, review_policy["advisory_notes"]))
                 )
             ]
             unknown = (
