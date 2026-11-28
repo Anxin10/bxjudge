@@ -284,3 +284,18 @@ def test_http_dispatch_endpoints_and_network_allowlist(tmp_path):
         server.shutdown()
         server.server_close()
         mgr.shutdown()
+
+
+def test_app_version_reports_package_and_git(tmp_path):
+    from bxjudge import __version__
+
+    info = ws.app_version()
+    assert info["version"] == __version__
+    assert set(info) >= {"branch", "commit", "dirty", "committed_at"}
+    # Outside a git checkout the git fields are empty, the version is still there.
+    bare = ws.app_version(tmp_path)
+    assert bare["version"] == __version__ and bare["commit"] is None
+    assert ws.version_label(bare) == f"v{__version__}"
+    assert ws.version_label({**bare, "branch": "main", "commit": "abc1234", "dirty": True}).endswith(
+        "main@abc1234（有未提交修改）"
+    )

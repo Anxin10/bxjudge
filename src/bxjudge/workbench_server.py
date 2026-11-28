@@ -8,6 +8,8 @@ import hashlib
 import ipaddress
 import json
 import re
+import subprocess
+import threading
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
@@ -15,6 +17,36 @@ from urllib.parse import parse_qs, unquote, urlparse
 from .identity_review import validate as validate_identity
 from .reid_review import MANIFEST_SCHEMA, validate_submission
 from .review_store import save_immutable
+from . import __version__
+
+
+def app_version(repo: Path | None = None) -> dict:
+    """Package version plus the git branch/commit of the code being served (read once at start)."""
+    repo = repo or Path(__file__).resolve().parents[2]
+    info = {"version": __version__, "branch": None, "commit": None, "dirty": None, "committed_at": None}
+
+    def git(*args):
+        out = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, timeout=5)
+        return out.stdout.strip() if out.returncode == 0 else None
+
+    try:
+        info["commit"] = git("rev-parse", "--short=7", "HEAD")
+        info["branch"] = git("rev-parse", "--abbrev-ref", "HEAD")
+        info["committed_at"] = git("log", "-1", "--format=%cI")
+        status = git("status", "--porcelain", "--untracked-files=no")
+        info["dirty"] = None if status is None else bool(status)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return info
+
+
+def version_label(info: dict) -> str:
+    label = f"v{info['version']}"
+    if info.get("commit"):
+        label += f" · {info.get('branch') or '?'}@{info['commit']}"
+        if info.get("dirty"):
+            label += "（有未提交修改）"
+    return label
 
 TAILSCALE_CGNAT = ipaddress.ip_network("100.64.0.0/10")
 
@@ -310,6 +342,8 @@ class WorkbenchHandler(SimpleHTTPRequestHandler):
         if not self._client_permitted():
             return self.reply(403, {"error": "僅允許本機或 Tailscale 私網連線"})
         parsed = urlparse(self.path)
+        if parsed.path == "/api/version":
+            return self.reply(200, getattr(self.server, "version", None) or app_version())
         if parsed.path.startswith("/api/dispatch/"):
             return self._handle_dispatch_get(parsed)
         if parsed.path.startswith("/video/"):
@@ -473,6 +507,7 @@ def make_server(
     server.videos = dict(videos or {})
     server.allow_tailscale = allow_tailscale
     server.dispatch = dispatch
+    server.version = app_version()
     return server
 
 
@@ -542,6 +577,17 @@ def main():
         allow_tailscale=args.tailscale,
         dispatch=mgr,
     )
+    if base_judge is not None:
+        # Build the default /judge/ view in the background (~10 s on a large run) so the
+        # first page load does not wait for it. Failures surface later on the page itself.
+        def warm():
+            try:
+                mgr.get_run_view("default")
+            except Exception:
+                pass
+
+        threading.Thread(target=warm, name="warm-judge-view", daemon=True).start()
+    print(f"BXJudge workbench {version_label(server.version)}", flush=True)
     print(f"Local workbench http://127.0.0.1:{server.server_port}/", flush=True)
     if args.tailscale:
         ts_ip = detect_tailscale_ip()

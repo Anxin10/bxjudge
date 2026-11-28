@@ -52,6 +52,8 @@ body.bx{margin:0;min-height:100vh;
 .bx-top nav a:hover{color:var(--paper);border-color:var(--line2);text-decoration:none}
 .bx-top nav a[aria-current=page]{color:var(--paper);background:var(--shu);border-color:var(--shu)}
 .fx-toggle{font:700 13px/1.2 var(--sans);padding:5px 12px;color:var(--muted);background:transparent;border:1px solid var(--line2);border-radius:999px;cursor:pointer}
+.bx-version{margin-left:auto;font:600 12px/1.2 ui-monospace,"Cascadia Mono",Consolas,monospace;color:var(--muted);padding:4px 10px;border:1px solid var(--line2);border-radius:999px;white-space:nowrap}
+.bx-version+.fx-toggle{margin-left:8px}
 .fx-toggle[aria-pressed=true]{border-color:var(--gold-brand);color:var(--gold-text);background:var(--gold-d)}
 .bx-top a{color:var(--muted)}
 
@@ -232,6 +234,8 @@ body.bx{margin:0;min-height:100vh;
  .bx-shell{padding:12px 16px}
  .bx-top{position:static;padding:10px 16px;gap:8px}
  .bx-top .fx-toggle{margin-left:auto}
+ .bx-top .bx-version{margin-left:auto;font-size:11px}
+ .bx-top .bx-version+.fx-toggle{margin-left:6px}
  .bx-top nav{order:3;margin-left:0;width:100%;overflow-x:auto;flex-wrap:nowrap}
  .bx-block>header .tag{margin-left:0}
  .live-grid{grid-template-columns:1fr}

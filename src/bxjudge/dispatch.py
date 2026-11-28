@@ -7,6 +7,7 @@ with a ``.bx-web-run`` marker file. Shipped ``config/*.yaml``, ``calib/``,
 
 from __future__ import annotations
 
+import json
 import os
 import queue
 import re
@@ -342,7 +343,7 @@ class DispatchManager:
         rounds_file = job_dir / "result" / "rounds.json"
         if rounds_file.is_file():
             try:
-                rows = yaml.safe_load(rounds_file.read_text(encoding="utf-8")) or []
+                rows = json.loads(rounds_file.read_text(encoding="utf-8")) or []
                 out["round_count"] = len(rows)
                 out["review_count"] = sum(1 for r in rows if r.get("needs_review"))
             except Exception:
@@ -398,7 +399,7 @@ class DispatchManager:
         if res.returncode != 0:
             detail = (res.stderr or res.stdout or "rclone 讀取失敗").strip().splitlines()[-1]
             raise RuntimeError(f"無法讀取雲端資料夾：{detail}")
-        entries = yaml.safe_load(res.stdout) or []
+        entries = json.loads(res.stdout or "[]") or []
         folders = []
         files = []
         for item in entries:
@@ -775,7 +776,8 @@ class DispatchManager:
     def list_viewable_runs(self) -> dict[str, Any]:
         runs: list[dict[str, Any]] = []
         if self.base_judge_run is not None and (self.base_judge_run / "rounds.json").is_file():
-            rows = yaml.safe_load((self.base_judge_run / "rounds.json").read_text(encoding="utf-8")) or []
+            # json, not yaml: the pure-Python YAML parser takes ~45 s on a large rounds.json.
+            rows = json.loads((self.base_judge_run / "rounds.json").read_text(encoding="utf-8")) or []
             runs.append(
                 {
                     "id": "default",
@@ -840,7 +842,7 @@ class DispatchManager:
         if not videos_json.is_file():
             return None
         try:
-            mapping = yaml.safe_load(videos_json.read_text(encoding="utf-8")) or {}
+            mapping = json.loads(videos_json.read_text(encoding="utf-8")) or {}
         except Exception:
             return None
         info = mapping.get(video_name) or {}
