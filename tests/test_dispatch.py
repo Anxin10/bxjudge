@@ -299,3 +299,21 @@ def test_app_version_reports_package_and_git(tmp_path):
     assert ws.version_label({**bare, "branch": "main", "commit": "abc1234", "dirty": True}).endswith(
         "main@abc1234（有未提交修改）"
     )
+
+
+def test_view_runs_listed_and_resolved(tmp_path):
+    run = tmp_path / "exp" / "dev-e12"
+    run.mkdir(parents=True)
+    video = tmp_path / "clip.mp4"
+    video.write_bytes(b"x")
+    (run / "rounds.json").write_text(json.dumps([{"needs_review": True}, {"needs_review": False}]))
+    (run / "videos.json").write_text(json.dumps({"clip.mp4": {"source_video": str(video)}}))
+    mgr = dp.DispatchManager(tmp_path / "runs", view_runs=[run])
+    listed = {r["id"]: r for r in mgr.list_viewable_runs()["runs"]}
+    assert listed["dev-e12"]["round_count"] == 2 and listed["dev-e12"]["review_count"] == 1
+    assert mgr.resolve_video("dev-e12", "clip.mp4") == video.resolve()
+    assert mgr.resolve_video("dev-e12", "../clip.mp4") is None
+    with pytest.raises(ValueError):
+        dp.DispatchManager(tmp_path / "runs2", view_runs=[run, run])
+    with pytest.raises(ValueError):
+        dp.DispatchManager(tmp_path / "runs3", view_runs=[tmp_path / "exp"])  # no rounds.json

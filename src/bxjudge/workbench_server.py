@@ -547,6 +547,14 @@ def main():
         help="root directory of local video batches (defaults to /mnt/d/bxvideos if present, else ~/bx/videos)",
     )
     parser.add_argument(
+        "--view-run",
+        type=Path,
+        action="append",
+        default=[],
+        help="extra result folder to browse read-only in /judge/ (listed by folder name; "
+             "its videos.json source videos are streamed)",
+    )
+    parser.add_argument(
         "--gdrive-root",
         help="optional default Google Drive folder URL or ID for browsing",
     )
@@ -565,6 +573,7 @@ def main():
         default_gdrive_folder=args.gdrive_root,
         base_judge_run=base_judge,
         review_stores=stores,
+        view_runs=args.view_run,
     )
     bind_host = "0.0.0.0" if args.tailscale else "127.0.0.1"
     server = make_server(

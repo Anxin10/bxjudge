@@ -236,6 +236,7 @@ class DispatchManager:
         default_gdrive_folder: str | None = None,
         base_judge_run: Path | None = None,
         review_stores: dict[str, Path] | None = None,
+        view_runs: list[Path] | None = None,
         review_confidence: float = 0.8,
         runner: RunnerFn | None = None,
         rclone_cmd: Callable[[list[str]], subprocess.CompletedProcess[str]] | None = None,
@@ -256,6 +257,21 @@ class DispatchManager:
         )
         self.base_judge_run = Path(base_judge_run).resolve() if base_judge_run else None
         self.review_stores = dict(review_stores or {})
+        # Read-only result folders (experiments, holdout, ...) shown in /judge/ by folder name.
+        self.view_runs: dict[str, Path] = {}
+        for folder in view_runs or ():
+            folder = Path(folder).expanduser().resolve()
+            name = folder.name
+            if (
+                not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name)
+                or name == "default"
+                or WEB_RUN_RE.fullmatch(name)
+                or name in self.view_runs
+            ):
+                raise ValueError(f"view run needs a unique plain folder name: {folder}")
+            if not (folder / "rounds.json").is_file():
+                raise ValueError(f"view run has no rounds.json: {folder}")
+            self.view_runs[name] = folder
         self.review_confidence = review_confidence
         self._runner = runner or _default_subprocess_runner
         self._rclone_cmd = rclone_cmd or self._default_rclone
@@ -776,6 +792,8 @@ class DispatchManager:
     def _run_result_dir(self, run_id: str) -> Path:
         if run_id == "default" and self.base_judge_run is not None:
             return self.base_judge_run
+        if run_id in self.view_runs:
+            return self.view_runs[run_id]
         job_dir, meta = self._read_job(run_id)
         if meta.get("status") != "done":
             raise ValueError(f"批次尚未完成推論：{run_id}")
@@ -813,6 +831,18 @@ class DispatchManager:
             active = runs[0]["id"]
         elif len(runs) > 1:
             active = runs[1]["id"]
+        for name, folder in self.view_runs.items():
+            rows = json.loads((folder / "rounds.json").read_text(encoding="utf-8")) or []
+            runs.append(
+                {
+                    "id": name,
+                    "label": f"{name} ({folder.parent.name})",
+                    "created_at": None,
+                    "round_count": len(rows),
+                    "review_count": sum(1 for r in rows if r.get("needs_review")),
+                    "web_managed": False,
+                }
+            )
         return {"active": active, "runs": runs}
 
     def get_run_view(self, run_id: str) -> dict[str, Any]:
