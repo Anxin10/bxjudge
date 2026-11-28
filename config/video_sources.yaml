@@ -1,10 +1,29 @@
 # Capture and nominal playback rates must agree with the file metadata.
 batches:
+  # 2026-11-29: batches added from each video's com.android.capture.fps tag and
+  # r_frame_rate (every video in a batch checked). Not listed: mixed-rate batches
+  # 20260804, 20261009, 20261016, 20261023 and the 59.94 fps 20260814, 20260817.
+  "20260914": {capture_fps: 240, playback_fps: 30}
+  "20260915": {capture_fps: 240, playback_fps: 30}
+  "20260923": {capture_fps: 240, playback_fps: 30}
+  "20260930": {capture_fps: 240, playback_fps: 30}
   "20261001": {capture_fps: 240, playback_fps: 30}
+  "20261010": {capture_fps: 120, playback_fps: 120}
   "20261014": {capture_fps: 120, playback_fps: 120}
+  "20261017": {capture_fps: 240, playback_fps: 30}
+  "20261021": {capture_fps: 240, playback_fps: 30}
   "20261024": {capture_fps: 120, playback_fps: 120}
+  "20261027": {capture_fps: 120, playback_fps: 120}
+  "20261029": {capture_fps: 120, playback_fps: 120}
+  "20261030": {capture_fps: 120, playback_fps: 120}
+  "20261031": {capture_fps: 120, playback_fps: 120}
   "20261101": {capture_fps: 120, playback_fps: 120}
   "20261108": {capture_fps: 120, playback_fps: 120}
+  "20261110": {capture_fps: 120, playback_fps: 120}
+  "20261112": {capture_fps: 120, playback_fps: 120}
+  "20261113": {capture_fps: 120, playback_fps: 120}
+  "20261114": {capture_fps: 120, playback_fps: 120}
+  "20261119": {capture_fps: 120, playback_fps: 120}
 anomalies:
   timestamp_gap_ratio: 3
   noise_percentile: 10
