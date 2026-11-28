@@ -230,7 +230,7 @@ def render_dispatch_page() -> str:
 
    <div class="tab-pane" id="pane-local" hidden>
     <div class="field-row">
-     <select id="local-batch" aria-label="WSL 本地影片批次"><option value="">選擇 ~/bx/videos 批次…</option></select>
+     <select id="local-batch" aria-label="WSL 本地影片批次"><option value="">選擇本地影片批次…</option></select>
      <button type="button" id="local-refresh">重新整理</button>
     </div>
     <div class="file-toolbar controls-row"><label><input type="checkbox" id="local-all"> 全選 .mp4</label><small class="muted" id="local-summary">選取時僅建立唯讀連結，不重複佔用硬碟空間</small></div>

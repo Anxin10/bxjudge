@@ -154,7 +154,8 @@ async function loadLocalBatch(batch) {
     const out = await api(url);
     const sel = $('local-batch');
     const cur = batch || sel.value;
-    sel.innerHTML = '<option value="">選擇 ~/bx/videos 批次…</option>' +
+    const rootLabel = out.root || '本地影片';
+    sel.innerHTML = `<option value="">選擇 ${esc(rootLabel)} 批次…</option>` +
       (out.batches || []).map((b) => `<option value="${esc(b.name)}"${b.name === cur ? ' selected' : ''}>${esc(b.name)}（${b.video_count} 支）</option>`).join('');
     localFiles = out.files || [];
     $('local-summary').textContent = cur ? `批次 ${cur} · 共 ${localFiles.length} 支 .mp4（唯讀連結不佔空間）` : '請選擇本地批次資料夾';
@@ -366,7 +367,8 @@ async function main() {
       await loadGdrive(cfg.default_gdrive_folder);
     }
     if (cfg.local && cfg.local.batches) {
-      $('local-batch').innerHTML = '<option value="">選擇 ~/bx/videos 批次…</option>' +
+      const rootLabel = cfg.local.root || '本地影片';
+      $('local-batch').innerHTML = `<option value="">選擇 ${esc(rootLabel)} 批次…</option>` +
         cfg.local.batches.map((b) => `<option value="${esc(b.name)}">${esc(b.name)}（${b.video_count} 支）</option>`).join('');
     }
   } catch { /* offline / empty config ok */ }

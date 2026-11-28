@@ -544,7 +544,7 @@ def main():
     parser.add_argument(
         "--local-videos",
         type=Path,
-        help="root directory of local video batches (defaults to ~/bx/videos)",
+        help="root directory of local video batches (defaults to /mnt/d/bxvideos if present, else ~/bx/videos)",
     )
     parser.add_argument(
         "--gdrive-root",

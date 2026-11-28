@@ -217,6 +217,14 @@ def _default_subprocess_runner(
 RunnerFn = Callable[[Path, list[Path], Path, threading.Event], int]
 
 
+def default_local_videos_root() -> Path:
+    """Prefer /mnt/d/bxvideos when present, falling back to ~/bx/videos."""
+    d_root = Path("/mnt/d/bxvideos")
+    if d_root.is_dir():
+        return d_root.resolve()
+    return (Path.home() / "bx" / "videos").resolve()
+
+
 class DispatchManager:
     """Thread-safe single-GPU-worker dispatch queue and web-run lifecycle store."""
 
@@ -241,7 +249,7 @@ class DispatchManager:
         self.local_videos_root = (
             Path(local_videos_root).expanduser().resolve()
             if local_videos_root is not None
-            else (Path.home() / "bx" / "videos").resolve()
+            else default_local_videos_root()
         )
         self.default_gdrive_folder = (
             parse_gdrive_folder_id(default_gdrive_folder) if default_gdrive_folder else None
@@ -482,7 +490,7 @@ class DispatchManager:
                 "id": run_id,
                 "label": (label or batch).strip()[:64],
                 "source": "local",
-                "source_detail": f"~/bx/videos/{batch}",
+                "source_detail": f"{self.local_videos_root}/{batch}",
                 "preset": preset,
                 "flags": resolved,
                 "status": "queued",
