@@ -206,6 +206,95 @@ def continuous_approach_frames(fusion: dict[str, Any]) -> int | None:
     return frames
 
 
+@dataclass(frozen=True)
+class TiltGate:
+    """E4c: a stop needs competitor-strict stillness or evidence that the top fell over.
+
+    Strict stillness uses competitor thresholds converted to physical units, not values
+    fitted to our data: ihsan/beyblade-battle-tracking counts a top as stopped below
+    1 px/frame of movement (30 FPS 1080p source → 30 px/s at 1080 px frame height);
+    ds-raw/BeybladeDetection below a mean in-box frame difference of 1 grey level.
+    Fall evidence is the user's rule "the one that tips over first stops first": the
+    top's box shape (aspect ratio or area) departs from its own recent baseline.
+    """
+    strict_still_px_s: float
+    strict_still_activity: float
+    reference_height_px: float
+    window_s: float
+    baseline_s: float
+    shape_change: float
+    shape_min_s: float
+
+
+_TILT_KEYS = {
+    "tilt_gate_strict_still_px_s": "strict_still_px_s",
+    "tilt_gate_strict_still_activity": "strict_still_activity",
+    "tilt_gate_reference_height_px": "reference_height_px",
+    "tilt_gate_window_s": "window_s",
+    "tilt_gate_baseline_s": "baseline_s",
+    "tilt_gate_shape_change": "shape_change",
+    "tilt_gate_shape_min_s": "shape_min_s",
+}
+
+
+def tilt_gate(fusion: dict[str, Any]) -> TiltGate | None:
+    """Validated E4c settings; None when the gate is off."""
+    enabled = fusion.get("tilt_gate_enabled", False)
+    if type(enabled) is not bool:
+        raise ValueError("tilt_gate_enabled must be a boolean")
+    if not enabled:
+        return None
+    values = {}
+    for key, field in _TILT_KEYS.items():
+        v = fusion.get(key)
+        if type(v) not in (int, float) or not math.isfinite(v) or v <= 0:
+            raise ValueError(f"{key} must be a positive number")
+        values[field] = float(v)
+    return TiltGate(**values)
+
+
+def _longest_run(frames: list[int]) -> int:
+    best = run = 0
+    previous = None
+    for f in frames:
+        run = run + 1 if previous is not None and f == previous + 1 else 1
+        best = max(best, run)
+        previous = f
+    return best
+
+
+def stop_supported(t: Track, start: int, end: int, activity: dict[int, float],
+                   gate: TiltGate, fps: float, frame_height: float) -> bool:
+    """Whether the stop run [start, end] passes the E4c gate (strict stillness or a fall)."""
+    centers = t.centers()
+    run = range(start, end + 1)
+    if end > start and all(f in centers for f in run):
+        # Per-frame step like ihsan (not net displacement: a top wobbling in place is not still).
+        step = float(np.median([math.dist(centers[f - 1], centers[f]) for f in run[1:]]))
+        rate = step * fps * gate.reference_height_px / frame_height
+        acts = [activity.get(f, math.nan) for f in run]
+        if (rate < gate.strict_still_px_s and all(math.isfinite(a) for a in acts)
+                and max(acts) < gate.strict_still_activity):
+            return True
+
+    def shape(box: Box) -> tuple[float, float] | None:
+        w, h = box[2] - box[0], box[3] - box[1]
+        return (math.log(w / h), math.log(w * h)) if w > 0 and h > 0 else None
+
+    shapes = {d.frame: s for d in t.dets if (s := shape(d.box)) is not None}
+    window = round(gate.window_s * fps)
+    base_from = start - window - round(gate.baseline_s * fps)
+    baseline = [shapes[f] for f in sorted(shapes) if base_from <= f < start - window]
+    if len(baseline) < 3:
+        return False
+    base_aspect = float(np.median([s[0] for s in baseline]))
+    base_area = float(np.median([s[1] for s in baseline]))
+    limit = math.log1p(gate.shape_change)
+    changed = [f for f in sorted(shapes) if start - window <= f <= end
+               and (abs(shapes[f][0] - base_aspect) >= limit or abs(shapes[f][1] - base_area) >= limit)]
+    return _longest_run(changed) >= max(1, round(gate.shape_min_s * fps))
+
+
 def stop_frame(
     t: Track,
     activity: dict[int, float],
@@ -216,6 +305,8 @@ def stop_frame(
     laplacian: dict[int, float] | None = None,
     fusion: dict[str, Any] | None = None,
     landing_frame: int | None = None,
+    fps: float | None = None,
+    frame_height: float | None = None,
 ) -> tuple[int | None, str | None]:
     """First fully observed still/slow-reversal run, by run start (R33 applies)."""
     centers = t.centers()
@@ -289,6 +380,18 @@ def stop_frame(
         observed = set(sorted_frames)
         candidates = [(cand_frame, kind) for cand_frame, kind in candidates
                       if all(g in observed for g in range(cand_frame - lookback, cand_frame))]
+
+    gate = tilt_gate(fusion) if fusion_enabled else None
+    if gate is not None:
+        if fps is None or frame_height is None:
+            raise ValueError("tilt gate needs fps and frame_height")
+        _positive_fps(fps)
+        if not math.isfinite(frame_height) or frame_height <= 0:
+            raise ValueError("frame_height must be positive and finite")
+        run_length = {"still": req_still_frames, "reversed": th.reverse_frames}
+        candidates = [(cand_frame, kind) for cand_frame, kind in candidates
+                      if stop_supported(t, cand_frame, cand_frame + run_length[kind] - 1,
+                                        activity, gate, fps, frame_height)]
 
     if fusion_enabled and guard_disp is not None and candidates:
         valid_candidates = []

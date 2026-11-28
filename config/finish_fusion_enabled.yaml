@@ -21,3 +21,16 @@ terminal_motion_guard_px: 45.0
 # means occlusion (typically a hand taking the top), not a battle stop.
 continuous_approach_guard_enabled: false
 continuous_approach_frames: 30  # 0.25 s at 120 FPS; physical choice, not fitted to holdout
+
+# E4c tilt gate (default off). A stop is accepted only with competitor-strict stillness
+# or evidence that the top fell over ("the one that tips first stops first"); a top still
+# drifting slowly upright is kept spinning. Values come from competitors and physics,
+# not from holdout or identity-test.
+tilt_gate_enabled: false
+tilt_gate_strict_still_px_s: 30.0      # ihsan: <1 px/frame at 30 FPS, 1080p source
+tilt_gate_strict_still_activity: 1.0   # ds-raw: mean in-box frame difference <1
+tilt_gate_reference_height_px: 1080.0  # frame height the px/s threshold refers to
+tilt_gate_window_s: 1.0                # look for the fall up to 1 s before the stop
+tilt_gate_baseline_s: 2.0              # the top's own upright shape before that window
+tilt_gate_shape_change: 0.25           # box aspect or area departs >=25% from baseline
+tilt_gate_shape_min_s: 0.05            # for at least 0.05 s in a row (not one-frame noise)

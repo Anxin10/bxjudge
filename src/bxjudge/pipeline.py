@@ -773,6 +773,8 @@ def judge_video(
                             laplacian=laplacian,
                             fusion=finish_fusion_policy,
                             landing_frame=landing_f,
+                            fps=info.fps,
+                            frame_height=c.frame_size[1],
                         )
                     else:
                         stopped, reason = stop_frame(
