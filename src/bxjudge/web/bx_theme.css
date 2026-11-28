@@ -121,6 +121,7 @@ body.bx{margin:0;min-height:100vh;
 .ref-mask-xtreme{fill:rgba(217,164,65,.24);stroke:rgba(233,185,90,.82);stroke-width:2}
 .ref-mask-divider{fill:rgba(241,230,210,.72);stroke:rgba(20,33,58,.85);stroke-width:1.5}
 .ref-mask-rail{fill:rgba(110,224,90,.5);fill-rule:evenodd;stroke:rgba(44,122,36,.88);stroke-width:2.5;stroke-linejoin:round}
+.ref-mask-rail-line{fill:none;stroke:rgba(110,224,90,.85);stroke-width:7;stroke-linejoin:round;vector-effect:non-scaling-stroke}
 .ref-mask-badge circle{fill:rgba(241,230,210,.9);stroke:#c23a2e;stroke-width:3.5}
 .ref-mask-badge text{fill:#c23a2e;font:900 22px var(--sans);text-anchor:middle;dominant-baseline:central}
 .ref-mask-caption{fill:rgba(241,230,210,.72);font:600 12px var(--mono);text-anchor:end}

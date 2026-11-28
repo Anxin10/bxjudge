@@ -170,7 +170,11 @@ function renderRefMask(g,d){
  const [bx,by]=polyCentroid(z.battle_area);
  const [xx,xy]=z.xtreme?polyCentroid(z.xtreme):[bx,by+200];
  const notchAngle=Math.atan2(by-xy,bx-xx);
- if(z.battle_area&&z.battle_area.length>=6){
+ // The real green rail: the stadium model's rail through this round's fit. Without a
+ // fitted rail nothing is drawn; only the uncalibrated schematic keeps its drawn ring.
+ if(z.rail&&z.rail.length>=8){
+  el('polygon',{points:z.rail.map(p=>p.join(',')).join(' '),class:'ref-mask-rail-line'},g);
+ }else if(!z.calibrated&&z.battle_area&&z.battle_area.length>=6){
   el('path',{d:buildRailRingPath(z.battle_area,bx,by,notchAngle),class:'ref-mask-rail'},g);
  }
  const br=Math.max(16,Math.round(Math.min(w,h)*0.032));
