@@ -87,3 +87,36 @@ def test_video_policy_converts_sample_counts(avg_fps, capture, playback, held, s
     assert timing.values["settle_frames"] == settle
     assert timing.values["pocket_corner_jitter_frames"] == jitter
     assert timing.values["fall_speed_px"] == 1440 / capture
+
+
+
+def _meta(rate, tag):
+    tags = {} if tag is None else {"com.android.capture.fps": tag}
+    return {"streams": [{"r_frame_rate": rate, "tags": dict(tags)}], "format": {"tags": dict(tags)}}
+
+
+@pytest.mark.parametrize("rate,tag,expected", [
+    ("120/1", "120.000000", (120.0, 120.0)),
+    ("30/1", "240.000000", (240.0, 30.0)),
+    ("60000/1001", "60.000000", (60.0, 60000 / 1001)),
+])
+def test_unlisted_batch_reads_each_file(rate, tag, expected):
+    from bxjudge.timebase import source_rates
+
+    got = source_rates(Path("/videos/20260814/a.mp4"), _meta(rate, tag), {"20261001": (240, 30)})
+    assert got == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("rate,tag", [("90000/1", "120.000000"), ("120/1", "30.000000"), ("30/1", None)])
+def test_unlisted_batch_refuses_inconsistent_metadata(rate, tag):
+    from bxjudge.timebase import source_rates
+
+    with pytest.raises(ValueError):
+        source_rates(Path("/videos/20261009/a.mp4"), _meta(rate, tag), {"20261001": (240, 30)})
+
+
+def test_listed_batch_stays_strict():
+    from bxjudge.timebase import source_rates
+
+    with pytest.raises(ValueError, match="nominal playback"):
+        source_rates(Path("/videos/20261001/a.mp4"), _meta("120/1", "240"), {"20261001": (240, 30)})

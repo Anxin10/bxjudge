@@ -65,10 +65,44 @@ def load_video_sources(path: Path = DEFAULT_VIDEO_SOURCES) -> dict:
     return policy
 
 
+def metadata_rates(path: Path, metadata: dict) -> tuple[float, float]:
+    """Capture and playback rates of one video from its own metadata (unlisted batch).
+
+    Capture comes from the phone's capture tag (every copy must agree), playback from
+    the stream's nominal r_frame_rate. A file whose playback is faster than its capture
+    (e.g. a 90000/1 header, or 120 fps playback of a 30 fps capture) has inconsistent
+    metadata and is refused rather than guessed.
+    """
+    stream = metadata["streams"][0]
+    tags = [
+        obj.get("tags", {})[CAPTURE_TAG]
+        for obj in (stream, metadata.get("format", {}))
+        if CAPTURE_TAG in obj.get("tags", {})
+    ]
+    try:
+        values = {float(tag) for tag in tags}
+    except (TypeError, ValueError):
+        values = set()
+    if len(values) != 1 or not all(math.isfinite(v) and v > 0 for v in values):
+        raise ValueError(f"{path}: {CAPTURE_TAG} missing or inconsistent: {tags}")
+    capture = values.pop()
+    try:
+        playback = float(Fraction(stream["r_frame_rate"]))
+    except (KeyError, ValueError, ZeroDivisionError) as exc:
+        raise ValueError(f"{path}: no nominal playback rate") from exc
+    if not 0 < playback <= capture * 1.001:
+        raise ValueError(
+            f"{path}: playback {stream['r_frame_rate']} faster than capture {capture:g} fps; "
+            "inconsistent metadata"
+        )
+    return capture, playback
+
+
 def source_rates(path: Path, metadata: dict, expected: dict) -> tuple[float, float]:
     batch = path.resolve().parent.name
     if batch not in expected:
-        raise ValueError(f"{path}: unknown video source batch {batch!r}")
+        # Unlisted batch (mixed rates, 59.94 fps, ...): trust each file's own metadata.
+        return metadata_rates(path, metadata)
     capture, playback = expected[batch]
     stream = metadata["streams"][0]
     tags = [
