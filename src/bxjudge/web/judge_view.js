@@ -26,7 +26,7 @@ function reasonText(code){
  return `${t}${sub?`：${sub}`:''}${where?`（${where}）`:''}`;
 }
 
-let index=null,data=null,cache=new Map(),raf=0;
+let index=null,data=null,cache=new Map(),raf=0,scrubbing=false,autoStop=true;
 const RATE_KEY='bxjudge.playbackRate', VALID_RATES=[0.25,0.5,1,2,4];
 let currentRate=(()=>{try{const r=Number(localStorage.getItem(RATE_KEY));return VALID_RATES.includes(r)?r:1;}catch{return 1;}})();
 function applyRate(rate){
@@ -39,6 +39,42 @@ function applyRate(rate){
   b.classList.toggle('active',active);
   b.setAttribute('aria-pressed',String(active));
  }
+}
+function syncScrubber(){
+ const v=$('video'),sc=$('scrubber'),tm=$('scrubber-time'),sp=$('scrubber-span');
+ if(!v||!sc)return;
+ const dur=Number.isFinite(v.duration)&&v.duration>0?v.duration:0;
+ sc.disabled=!dur;
+ if(dur){
+  sc.max=String(dur);
+  if(!scrubbing)sc.value=String(Math.min(dur,Math.max(0,v.currentTime||0)));
+ }else{
+  sc.max='1';sc.value='0';
+ }
+ if(tm)tm.textContent=`${(v.currentTime||0).toFixed(2)} / ${dur.toFixed(2)}s`;
+ if(sp){
+  if(dur&&data&&data.t_launch!=null&&data.t_end!=null){
+   const off=data.media_offset||0;
+   const a=Math.max(0,Math.min(dur,data.t_launch+off));
+   const b=Math.max(a,Math.min(dur,data.t_end+off));
+   sp.style.left=`${(a/dur)*100}%`;
+   sp.style.width=`${Math.max(0.8,((b-a)/dur)*100)}%`;
+   sp.style.display='block';
+  }else{
+   sp.style.display='none';
+  }
+ }
+}
+function stepFrame(delta){
+ const v=$('video');
+ if(!v||!data||!Number.isFinite(v.duration)||v.duration<=0)return;
+ v.pause();
+ const dt=1/(data.fps||30);
+ const next=Math.max(0,Math.min(v.duration,(v.currentTime||0)+delta*dt));
+ autoStop=!(data.t_end!=null&&next-(data.media_offset||0)>data.t_end+1.5);
+ v.currentTime=next;
+ syncScrubber();
+ draw();
 }
 
 async function getJSON(url){const r=await fetch(url,{cache:'no-store'});if(!r.ok)throw Error(`${url} ${r.status}`);return r.json();}
@@ -245,6 +281,7 @@ function draw(){
  if(!data)return;
  const d=data,t=$('video').currentTime-(d.media_offset||0);
  $('clock').textContent=`${t.toFixed(2)}s · f${Math.round(t*d.fps)}`;
+ syncScrubber();
  const trails=$('g-trails'),boxes=$('g-boxes'),refMask=$('g-ref-mask'),maskToggle=$('show-ref-mask');trails.innerHTML='';boxes.innerHTML='';
  if(refMask)refMask.style.display=(!maskToggle||maskToggle.checked)?'':'none';
  $('g-zones').style.display=$('show-zones').checked&&d.geometry.status==='launch_reference'&&Math.round(t*d.fps)===d.geometry.sample_frame?'':'none';
@@ -255,12 +292,15 @@ function draw(){
  if(frame){
   const items=frame[2].filter(b=>b[5]==='primary'||$('show-candidates').checked);
   const lead=items.filter(b=>b[5]==='primary').sort((a,b)=>b[4]-a[4])[0];
+  const showBeyMask=!$('show-bey-mask')||$('show-bey-mask').checked;
   for(const b of items.sort((a,b)=>(a[5]==='primary')-(b[5]==='primary'))){
    const [x1,y1,x2,y2,score,kind,label]=b,w=x2-x1,h=y2-y1,primary=kind==='primary';
-   el('rect',{x:x1,y:y1,width:w,height:h,rx:3,class:`ov-box ${kind} ${b===lead?'lead':''}`},boxes);
-   if(primary){
-    el('ellipse',{cx:(x1+x2)/2,cy:(y1+y2)/2,rx:w*0.42,ry:h*0.42,class:'ov-ring'},boxes);
-    if(b===lead){const k=Math.min(w,h)*0.3;el('path',{class:'ov-corner',d:[[x1-6,y1-6,1,1],[x2+6,y1-6,-1,1],[x1-6,y2+6,1,-1],[x2+6,y2+6,-1,-1]].map(([cx,cy,dx,dy])=>`M${cx+dx*k} ${cy}H${cx}V${cy+dy*k}`).join('')},boxes);}
+   if(!primary||showBeyMask){
+    el('rect',{x:x1,y:y1,width:w,height:h,rx:3,class:`ov-box ${kind} ${b===lead?'lead':''}`},boxes);
+    if(primary){
+     el('ellipse',{cx:(x1+x2)/2,cy:(y1+y2)/2,rx:w*0.42,ry:h*0.42,class:'ov-ring'},boxes);
+     if(b===lead){const k=Math.min(w,h)*0.3;el('path',{class:'ov-corner',d:[[x1-6,y1-6,1,1],[x2+6,y1-6,-1,1],[x1-6,y2+6,1,-1],[x2+6,y2+6,-1,-1]].map(([cx,cy,dx,dy])=>`M${cx+dx*k} ${cy}H${cx}V${cy+dy*k}`).join('')},boxes);}
+    }
    }
    const text=primary?`${label} · bey · ${score.toFixed(2)}`:`${String(label).replace(/_/g,' ')} ${score.toFixed(2)}`;
    const g=el('g',{class:`ov-label ${primary?'':'candidate'}`},boxes);
@@ -279,13 +319,14 @@ function loop(){draw();if(!$('video').paused)raf=requestAnimationFrame(loop);}
 function setupVideo(d){
  const v=$('video'),empty=$('video-empty'),msg=$('video-empty-msg')||empty;
  cancelAnimationFrame(raf);
+ autoStop=true;
  const off=d.media_offset||0,start=Math.max(0,(d.t_launch??0)+off-1);
  empty.hidden=true;
- if(!d.src){v.removeAttribute('src');v.load();empty.hidden=false;msg.textContent='未附原影片（不在本次 run 的 videos.json 允許清單）';draw();return;}
+ if(!d.src){v.removeAttribute('src');v.load();empty.hidden=false;msg.textContent='未附原影片（不在本次 run 的 videos.json 允許清單）';syncScrubber();draw();return;}
  if(v.getAttribute('src')!==d.src){v.src=d.src;}
- const seek=()=>{v.defaultPlaybackRate=currentRate;v.playbackRate=currentRate;v.currentTime=start;draw();};
+ const seek=()=>{v.defaultPlaybackRate=currentRate;v.playbackRate=currentRate;v.currentTime=start;syncScrubber();draw();};
  if(v.readyState>=1)seek();else v.addEventListener('loadedmetadata',seek,{once:true});
- v.onerror=()=>{empty.hidden=false;msg.textContent='原影片無法載入；疊加資料仍可在暫停時檢視。';};
+ v.onerror=()=>{empty.hidden=false;msg.textContent='原影片無法載入；疊加資料仍可在暫停時檢視。';syncScrubber();};
 }
 
 let activeRun=null;
@@ -323,16 +364,42 @@ async function main(){
  try{index=await getJSON(apiPath('index.json'));}catch(e){$('round-title').textContent='無法讀取回合資料：'+e.message;return;}
  if(!index.rounds.length){$('round-title').textContent='這個 run 沒有回合';return;}
  renderList();
- const v=$('video');
+ const v=$('video'),sc=$('scrubber');
  applyRate(currentRate);
  $('rate-group')?.addEventListener('click',e=>{const b=e.target.closest('button[data-rate]');if(b)applyRate(Number(b.dataset.rate));});
  $('play').addEventListener('click',()=>{if(v.paused){v.playbackRate=currentRate;v.play().catch(()=>{});}else v.pause();});
+ $('step-prev')?.addEventListener('click',()=>stepFrame(-1));
+ $('step-next')?.addEventListener('click',()=>stepFrame(1));
+ sc?.addEventListener('pointerdown',()=>{scrubbing=true;});
+ sc?.addEventListener('input',()=>{
+  scrubbing=true;
+  const next=Number(sc.value);
+  if(Number.isFinite(next)){
+   autoStop=!(data&&data.t_end!=null&&next-(data.media_offset||0)>data.t_end+1.5);
+   v.currentTime=next;
+   draw();
+  }
+ });
+ sc?.addEventListener('change',()=>{scrubbing=false;syncScrubber();draw();});
+ window.addEventListener('pointerup',()=>{if(scrubbing){scrubbing=false;syncScrubber();}});
+ v.addEventListener('durationchange',syncScrubber);
  v.addEventListener('play',()=>{v.playbackRate=currentRate;$('play').textContent='暫停';loop();});
  v.addEventListener('pause',()=>{$('play').textContent='播放回合';draw();});
  v.addEventListener('seeked',draw);
- v.addEventListener('timeupdate',()=>{if(data&&data.t_end!=null&&v.currentTime-(data.media_offset||0)>data.t_end+1.5&&!v.paused)v.pause();});
- $('to-launch').addEventListener('click',()=>{if(data)v.currentTime=Math.max(0,(data.t_launch??0)+(data.media_offset||0)-0.2);});
- $('to-end').addEventListener('click',()=>{if(data)v.currentTime=Math.max(0,(data.t_end??0)+(data.media_offset||0)-0.2);});
+ v.addEventListener('timeupdate',()=>{syncScrubber();if(autoStop&&data&&data.t_end!=null&&v.currentTime-(data.media_offset||0)>data.t_end+1.5&&!v.paused)v.pause();});
+ $('to-launch').addEventListener('click',()=>{if(data){autoStop=true;v.currentTime=Math.max(0,(data.t_launch??0)+(data.media_offset||0)-0.2);}});
+ $('to-end').addEventListener('click',()=>{if(data){autoStop=false;v.currentTime=Math.max(0,(data.t_end??0)+(data.media_offset||0)-0.2);}});
+ document.addEventListener('keydown',e=>{
+  if(['INPUT','SELECT','TEXTAREA'].includes(document.activeElement?.tagName)&&document.activeElement!==sc)return;
+  if(e.key==='ArrowLeft'){e.preventDefault();stepFrame(-1);}
+  else if(e.key==='ArrowRight'){e.preventDefault();stepFrame(1);}
+  else if(e.key===' '&&document.activeElement!==sc){e.preventDefault();$('play').click();}
+ });
+ const beyMask=$('show-bey-mask');
+ if(beyMask){
+  try{const saved=localStorage.getItem('bxjudge.showBeyMask');if(saved!==null)beyMask.checked=saved==='1';}catch{}
+  beyMask.addEventListener('change',()=>{try{localStorage.setItem('bxjudge.showBeyMask',beyMask.checked?'1':'0');}catch{}draw();});
+ }
  for(const id of ['show-ref-mask','show-candidates','show-zones','show-trails'])$(id)?.addEventListener('change',draw);
  document.addEventListener('bxfx',()=>{if(data)flow(data);});
  window.addEventListener('hashchange',()=>select(decodeURIComponent(location.hash.slice(1))));

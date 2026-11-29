@@ -179,10 +179,11 @@ def render_judge_page() -> str:
   <div class="panel video-panel focus">
    <div class="stage" id="stage"><video id="video" preload="metadata" playsinline muted></video><div class="empty" id="video-empty" hidden><span class="empty-note" id="video-empty-msg"></span></div><div class="scan" aria-hidden="true"></div>
     <svg class="overlay" id="overlay" aria-hidden="true"></svg></div>
-   <div class="controls-row"><button id="play" type="button">播放回合</button><button id="to-launch" type="button">跳到發射</button><button id="to-end" type="button">跳到終結</button>
+   <div class="scrubber-row" id="scrubber-row"><div class="scrubber-track"><div class="scrubber-span" id="scrubber-span" aria-hidden="true"></div><input type="range" id="scrubber" class="scrubber" min="0" max="1" step="0.001" value="0" aria-label="影片時間軸" disabled></div><span class="mono scrubber-time" id="scrubber-time">0.00 / 0.00s</span></div>
+   <div class="controls-row"><button id="play" type="button" class="primary">播放回合</button><button id="step-prev" type="button" title="上一格 (←)">← 上一格</button><button id="step-next" type="button" title="下一格 (→)">下一格 →</button><button id="to-launch" type="button">跳到發射</button><button id="to-end" type="button">跳到終結</button>
     <span class="rate-group" id="rate-group" role="group" aria-label="播放倍速"><button type="button" class="rate-btn" data-rate="0.25">0.25×</button><button type="button" class="rate-btn" data-rate="0.5">0.5×</button><button type="button" class="rate-btn active" data-rate="1">1×</button><button type="button" class="rate-btn" data-rate="2">2×</button><button type="button" class="rate-btn" data-rate="4">4×</button></span>
     <span class="mono" id="clock">--</span>
-    <label><input type="checkbox" id="show-ref-mask" checked>參考圖遮罩</label><label><input type="checkbox" id="show-candidates" checked>候選框</label><label><input type="checkbox" id="show-zones" checked>發射參照區域（非逐格對位）</label><label><input type="checkbox" id="show-trails" checked>軌跡</label></div>
+    <label><input type="checkbox" id="show-ref-mask" checked>參考圖遮罩</label><label><input type="checkbox" id="show-bey-mask" checked>陀螺遮罩</label><label><input type="checkbox" id="show-candidates" checked>候選框</label><label><input type="checkbox" id="show-zones" checked>發射參照區域（非逐格對位）</label><label><input type="checkbox" id="show-trails" checked>軌跡</label></div>
    <div class="legend"><span class="c-cyan">主目標（X／B）</span><span class="c-grey">未採用候選</span><span class="c-coral">軌跡</span><span class="c-purple">場地幾何（鎖定）</span><span class="c-orange">待覆核</span></div>
   </div>
   <div class="panel" id="details"><h3>模型 / 偵測</h3><dl class="kv" id="detail-kv"></dl><h3 style="margin-top:14px">逐項檢查</h3><ul class="checklist" id="checks"></ul>

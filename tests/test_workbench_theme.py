@@ -191,3 +191,22 @@ def test_judge_and_review_pages_support_2x_and_4x_playback_rates():
     assert "[0.25,0.5,1,2,4]" in fx_js
 
 
+def test_judge_page_has_draggable_timeline_and_light_translucent_overlays():
+    judge_html = wt.render_judge_page()
+    for token in (
+        'id="scrubber"',
+        'id="scrubber-span"',
+        'id="step-prev"',
+        'id="step-next"',
+        'id="show-bey-mask"',
+    ):
+        assert token in judge_html
+    judge_js = (wr.WEB / "judge_view.js").read_text(encoding="utf-8")
+    assert "$('scrubber')" in judge_js and "stepFrame" in judge_js
+    assert "show-bey-mask" in judge_js
+    css = (wr.WEB / "bx_theme.css").read_text(encoding="utf-8")
+    assert "rgba(240,120,98,.04)" in css and "rgba(111,199,189,.04)" in css
+    assert "rgba(110,224,90,.40)" in css
+
+
+

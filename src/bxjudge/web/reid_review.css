@@ -20,7 +20,7 @@
 .ep figcaption{padding:7px 12px;font-size:13px;color:var(--muted);background:rgba(15,26,46,.82)}
 .ep-a figcaption strong{color:var(--cyan)}
 .ep-b figcaption strong{color:var(--coral)}
-.ep-b .ov-box.primary{stroke:var(--coral);fill:var(--coral-d)}
+.ep-b .ov-box.primary{stroke:rgba(233,163,160,.75);fill:rgba(233,163,160,.05)}
 .ep-b .ov-corner{stroke:var(--coral)}
 .ep-b .ov-label rect{stroke:var(--coral)}
 .ep-b .ov-label text{fill:var(--coral)}
