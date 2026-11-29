@@ -180,3 +180,88 @@ def test_border_truncated_stray_is_dropped(policy):
     relink_round(physical, app, FPS, SIZE, policy)
     assert all(u["adjudication_eligible"] is False for u in physical.record["unassigned"])
     assert track_of(physical, 15, 415) == OFFSET
+
+
+def test_break_on_missing_frame_still_splits_and_keeps_launch_trusted(policy):
+    # Entity 1 has no observation on frame 30 (jumps 29 -> 32); break at 30 must still
+    # split 0..29 from 32..59 so the pre-break piece stays launch_trusted.
+    o = [obs(f, 200, 300, 0, 1) for f in range(60)]
+    o += [obs(f, 900, 300, 1, 2) for f in range(30)]
+    o += [obs(f, 900, 300, 1, 3) for f in range(32, 60)]
+    app = colours(o, lambda x: RED if x["box"][0] < 600 else BLUE)
+    physical = make_round(o, unknown_since={0: 30, 1: 30})
+    summary = relink_round(physical, app, FPS, SIZE, policy)
+    trusted = [p for p in summary["pieces"] if p["decision"] == "launch_trusted"]
+    assert {(p["from_track"], p["end_frame"]) for p in trusted} == {(OFFSET, 29), (OFFSET + 1, 29)}
+
+
+def test_relink_splits_at_subsequent_merge_episodes_and_undoes_collision_swap(policy):
+    # First unresolved merge at frame 30 (no swap), second merge at frames 60..64
+    # recorded in identity_merge_episodes across which the tracker swapped labels.
+    o = [obs(f, 200, 300, 0, 1) for f in range(60)] + [obs(f, 900, 300, 1, 2) for f in range(60)]
+    # Frames 60..63: merged/overlapping; frames 64..100: swapped (entity 0 on BLUE, 1 on RED).
+    o += [obs(f, 550, 300, 0, 1) for f in range(60, 64)]
+    o += [obs(f, 900, 300, 0, 3) for f in range(64, 100)]
+    o += [obs(f, 200, 300, 1, 4) for f in range(64, 100)]
+    app = colours(o, lambda x: RED if x["box"][0] < 500 else (BLUE if x["box"][0] > 700 else GREY))
+    physical = make_round(o, unknown_since={0: 30, 1: 30})
+    physical.record["identity_merge_episodes"] = [
+        {"merge_frame": 30, "split_frame": 35, "decision": "unknown"},
+        {"merge_frame": 60, "split_frame": 64, "decision": "unknown"},
+    ]
+    relink_round(physical, app, FPS, SIZE, policy)
+    assert track_of(physical, 80, 200) == OFFSET
+    assert track_of(physical, 80, 900) == OFFSET + 1
+
+
+def test_relink_profile_normalizes_median_and_survives_noisy_launch_frames(policy):
+    # First 12 frames of entity 1 (airborne under launcher) have sparse/noisy colours,
+    # while frames 12..199 show its true BLUE in-arena appearance. After a collision + gap,
+    # the tops emerge on swapped sides (so motion favours the wrong pairing, while true
+    # colour must undo the swap).
+    o = [obs(f, 200, 300, 0, 1) for f in range(200)] + [obs(f, 900, 300, 1, 2) for f in range(200)]
+    # After a 1s gap (frames 230..290), RED emerged at x=900 and BLUE emerged at x=200.
+    o += [obs(f, 200, 300, 0, 3) for f in range(230, 290)]  # BLUE at x=200 (mislabeled entity 0)
+    o += [obs(f, 900, 300, 1, 4) for f in range(230, 290)]  # RED at x=900 (mislabeled entity 1)
+    red_vec = np.array([0.85, 0.05, 0.05, 0.05] + [0.0] * 12)
+    blue_vec = np.array([0.05, 0.05, 0.05, 0.85] + [0.0] * 12)
+    app = {}
+    for x in o:
+        key = (x["frame"], tuple(x["box"]))
+        if x["frame"] < 12 and x["entity_id"] == 1:
+            # Noisy/shifting airborne launcher crop (like B falling out of launcher).
+            vec = [0.0] * 16
+            vec[4 + (x["frame"] % 11)] = 0.7
+            vec[15] = 0.3
+            app[key] = np.array(vec)
+        elif x["frame"] < 200:
+            app[key] = red_vec if x["entity_id"] == 0 else blue_vec
+        else:
+            # Post-break: RED is at x=900 (entity 1), BLUE is at x=200 (entity 0).
+            app[key] = red_vec if x["box"][0] > 500 else blue_vec
+    physical = make_round(o, unknown_since={0: 200, 1: 200})
+    relink_round(physical, app, FPS, SIZE, policy)
+    assert track_of(physical, 260, 900) == OFFSET       # RED back on OFFSET
+    assert track_of(physical, 260, 200) == OFFSET + 1   # BLUE back on OFFSET + 1
+
+
+def test_tracker_slide_through_merged_box_inside_merge_episode_is_split(policy):
+    # Red top (entity 0) at x=300, blue top (entity 1) at x=360, both untrusted after an
+    # earlier break. Inside a merge episode (frames 60..100) the detector briefly sees one
+    # merged box (frames 64..70, only entity 1 observed); entity 1 slides through it from
+    # the blue top onto the red one, and entity 0 reappears on the blue top. The pieces
+    # must split at the paired/solo transitions so frames 60..63 keep their identities.
+    o = [obs(f, 300, 300, 0, 1) for f in range(64)] + [obs(f, 360, 300, 1, 2) for f in range(64)]
+    o += [obs(f, 330, 300, 1, 2) for f in range(64, 71)]
+    o += [obs(f, 300, 300, 1, 2) for f in range(71, 101)]
+    o += [obs(f, 360, 300, 0, 3) for f in range(71, 101)]
+    app = colours(o, lambda x: RED if x["box"][0] < 300 else (BLUE if x["box"][0] > 320 else GREY))
+    physical = make_round(o, unknown_since={0: 30, 1: 30})
+    physical.record["identity_merge_episodes"] = [
+        {"merge_frame": 60, "split_frame": 100, "decision": "unknown"},
+    ]
+    relink_round(physical, app, FPS, SIZE, policy)
+    assert track_of(physical, 62, 300) == OFFSET
+    assert track_of(physical, 62, 360) == OFFSET + 1
+    assert track_of(physical, 85, 300) == OFFSET
+    assert track_of(physical, 85, 360) == OFFSET + 1

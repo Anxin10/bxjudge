@@ -200,3 +200,71 @@ def test_the_creation_crop_counts_as_clean_reanchor_evidence():
     assert episode["decision"] == "unknown"
     assert episode["reason"] == "conflicting_cues"
     assert not any(r["identity_valid"] for r in rows)
+
+
+def test_subsequent_merge_after_prior_unknown_is_recorded_and_prevents_swap():
+    """Reproduces 20261114_202153 f=5476..5483: a second merge after an earlier
+    unresolved merge must still be recorded, clear stale native ownership, and
+    avoid collapsing both slots onto duplicate boxes when a disjoint top exists."""
+    policy = load_policy(Path("config/two_bey_tracking.yaml"))
+    t = TwoBeyTracker((1280, 720), 120.0, policy)
+
+    def b(tid, cx, cy, app, score=0.9):
+        return {
+            "native_id": tid,
+            "box": [cx - 50.0, cy - 50.0, cx + 50.0, cy + 50.0],
+            "score": score,
+            "appearance": list(app),
+        }
+
+    # Establish two clean slots: entity 1 (bottom, A) and entity 2 (top, B).
+    for f in range(5):
+        t.update(f, [b(89, 650, 540, A), b(91, 760, 460, B)])
+    # First unresolved merge covering both slots (long enough that motion expires).
+    for f in range(5, 35):
+        t.update(f, [{"native_id": 89, "box": [600.0, 400.0, 810.0, 590.0], "score": 0.93, "appearance": list(MIX)}])
+    # Split with no cue past margin -> identity_unknown_since stays set; entity 2 owns 93, then 94.
+    t.update(35, [b(89, 700, 550, MIX), b(93, 680, 440, MIX)])
+    assert len(t.merge_episodes) == 1
+    assert set(t.identity_unknown_since) == {1, 2}
+    t.update(36, [b(89, 660, 540, A), b(94, 655, 440, B)])
+    # Second collision: single merged box covering both predictions at f=37..38.
+    t.update(37, [{"native_id": 89, "box": [600.0, 400.0, 710.0, 580.0], "score": 0.93, "appearance": list(MIX)}])
+    t.update(38, [{"native_id": 89, "box": [600.0, 400.0, 710.0, 580.0], "score": 0.93, "appearance": list(MIX)}])
+    # Disjoint split at f=39: ByteTrack reuses native 93 on bottom (entity 1) and 94 on top (entity 2).
+    t.update(39, [b(93, 630, 545, A), b(94, 660, 435, B)])
+    # At f=40 ByteTrack resurrects native 89 directly on top of 94 (IoU ~ 0.98) while 93 is disjoint.
+    res40 = t.update(40, [b(93, 628, 544, A, 0.94), b(89, 668, 434, B, 0.86), b(94, 668.5, 434.5, B, 0.69)])
+    # At f=41 native 94 drops out, leaving 89 (top) and 93 (bottom).
+    res41 = t.update(41, [b(89, 671, 434, B, 0.89), b(93, 626, 541, A, 0.94)])
+
+    assert len(t.merge_episodes) == 2
+    assert t.merge_episodes[-1]["merge_frame"] == 37
+    assert t.merge_episodes[-1]["split_frame"] == 39
+    # Prior unknown identity must never be falsely restored without E11.
+    assert set(t.identity_unknown_since) == {1, 2}
+    assert all(not r["identity_valid"] for r in res41["observed"])
+    # Neither slot swapped onto the other top, and f=40 did not collapse onto the duplicate box.
+    y40 = {r["entity_id"]: (r["box"][1] + r["box"][3]) / 2 for r in res40["observed"]}
+    y41 = {r["entity_id"]: (r["box"][1] + r["box"][3]) / 2 for r in res41["observed"]}
+    assert y40[1] > 500 and y40[2] < 460
+    assert y41[1] > 500 and y41[2] < 460
+
+
+def test_two_box_heavy_overlap_entanglement_reanchors_swapped_native_ids():
+    """Two tops overlapping with IoU >= duplicate_iou without collapsing to 1 box
+    must still trigger merge tracking and re-anchor when ByteTrack swaps IDs."""
+    t = TwoBeyTracker((300, 200), 30, load_policy(Path("config/two_bey_tracking.yaml")))
+    for f in range(5):
+        t.update(f, [box(1, 60 + 15 * f, A), box(2, 240 - 15 * f, B)])
+    # Frame 5: both tops overlap heavily (IoU = 18/22 = 0.818 >= duplicate_iou 0.6).
+    ov = t.update(5, [box(1, 149, MIX), box(2, 151, MIX)])
+    assert len(ov["observed"]) == 2
+    assert all(not r["identity_valid"] for r in ov["observed"])
+    # Frame 6: disjoint separation, ByteTrack swapped native IDs 1 and 2.
+    sep = t.update(6, [box(2, 180, A), box(1, 120, B)])["observed"]
+    assert len(t.merge_episodes) == 1
+    assert t.merge_episodes[0]["decision"] == "recovered"
+    assert position(sep, 1) == 180
+    assert position(sep, 2) == 120
+    assert all(r["identity_valid"] for r in sep)

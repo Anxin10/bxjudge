@@ -129,23 +129,64 @@ class Piece:
 def _split(dets: list[dict], breaks: set[int], gap_frames: int) -> list[list[dict]]:
     pieces, current = [], []
     for d in dets:
-        if current and (d["frame"] in breaks or d["frame"] - current[-1]["frame"] > gap_frames):
-            pieces.append(current)
-            current = []
+        if current:
+            prev = current[-1]["frame"]
+            if d["frame"] - prev > gap_frames or any(prev < b <= d["frame"] for b in breaks):
+                pieces.append(current)
+                current = []
         current.append(d)
     if current:
         pieces.append(current)
     return pieces
 
 
-def _piece_colour(dets, appearances, limit) -> np.ndarray | None:
-    hists = [
-        h for h in (_hist(appearances.get((d["frame"], tuple(d["box"])))) for d in dets[:limit])
-        if h is not None
+def _boxes_overlap(a, b) -> bool:
+    return min(a[2], b[2]) > max(a[0], b[0]) and min(a[3], b[3]) > max(a[1], b[1])
+
+
+def _piece_colour(dets, appearances, limit, overlapping=None) -> np.ndarray | None:
+    pairs = [
+        (d, h)
+        for d in dets
+        if (h := _hist(appearances.get((d["frame"], tuple(d["box"]))))) is not None
     ]
-    if not hists:
+    if not pairs:
         return None
-    return np.median(np.stack(hists), axis=0)
+    if overlapping:
+        clean = [h for d, h in pairs if (d["frame"], tuple(d["box"])) not in overlapping]
+        hists = clean or [h for _, h in pairs]
+    else:
+        hists = [h for _, h in pairs]
+    if len(hists) > limit:
+        indices = np.linspace(0, len(hists) - 1, limit, dtype=int)
+        hists = [hists[i] for i in indices]
+    stacked = np.stack(hists)
+    med = np.median(stacked, axis=0)
+    total = float(med.sum())
+    if total > 0:
+        return med / total
+    mean = np.mean(stacked, axis=0)
+    mean_total = float(mean.sum())
+    return mean / mean_total if mean_total > 0 else None
+
+
+def _solo_breaks(frames_of: dict, windows: list[tuple[int, int]]) -> set[int]:
+    """Inside a merge episode, break both tops where a run of single-top frames starts
+    or ends.
+
+    While the two tops touch, the detector may return one merged box for both, and the
+    tracker can slide through it from one top onto the other without any jump in
+    position; the other track simply goes unseen and comes back on the other top. A
+    piece spanning that run holds both tops, so no single label is right for it.
+    """
+    breaks: set[int] = set()
+    for start, end in windows:
+        solo = {
+            f for f in range(start, end + 1)
+            if sum(f in frames for frames in frames_of.values()) == 1
+        }
+        breaks |= {f for f in range(start + 1, end + 1) if (f in solo) != (f - 1 in solo)}
+    return breaks
 
 
 def build_pieces(record: dict, entities: list[int], appearances: dict, fps: float, policy: dict):
@@ -156,6 +197,34 @@ def build_pieces(record: dict, entities: list[int], appearances: dict, fps: floa
     reacquired = {}
     for r in record.get("reacquisitions", []):
         reacquired.setdefault(r.get("entity_id"), set()).add(r["frame"])
+    merge_breaks: set[int] = set()
+    for ep in record.get("identity_merge_episodes", []):
+        if type(ep.get("merge_frame")) is int:
+            merge_breaks.add(ep["merge_frame"])
+        if type(ep.get("split_frame")) is int:
+            merge_breaks.add(ep["split_frame"])
+    merge_windows = [
+        (ep["merge_frame"], ep["split_frame"])
+        for ep in record.get("identity_merge_episodes", [])
+        if type(ep.get("merge_frame")) is int and type(ep.get("split_frame")) is int
+    ]
+    frames_of = {
+        track_id: {o["frame"] for o in record["observations"] if o.get("_track_id") == track_id}
+        for track_id in entities
+    }
+    solo_breaks = _solo_breaks(frames_of, merge_windows)
+    by_frame: dict[int, list[dict]] = {}
+    for o in record["observations"]:
+        by_frame.setdefault(o["frame"], []).append(o)
+    overlapping: set[tuple[int, tuple]] = set()
+    for frame_obs in by_frame.values():
+        if len(frame_obs) < 2:
+            continue
+        for i, a in enumerate(frame_obs):
+            for b in frame_obs[i + 1 :]:
+                if _boxes_overlap(a["box"], b["box"]):
+                    overlapping.add((a["frame"], tuple(a["box"])))
+                    overlapping.add((b["frame"], tuple(b["box"])))
     pieces: list[Piece] = []
     profiles: dict[int, np.ndarray | None] = {}
     for track_id in entities:
@@ -171,13 +240,17 @@ def build_pieces(record: dict, entities: list[int], appearances: dict, fps: floa
             breaks.add(unknown_since[track_id])
         # Reacquisitions are logged with the tracker's own entity id.
         breaks |= reacquired.get(dets[0].get("entity_id"), set())
+        breaks |= merge_breaks
+        breaks |= solo_breaks
         first_break = min(breaks) if breaks else None
         for chunk in _split(dets, breaks, gap):
             trusted = first_break is None or chunk[-1]["frame"] < first_break
             piece = Piece(len(pieces), chunk, "tracked", track_id, fixed=track_id if trusted else None)
             pieces.append(piece)
         head = [d for d in dets if first_break is None or d["frame"] < first_break]
-        profiles[track_id] = _piece_colour(head or dets, appearances, policy["profile_frames"])
+        profiles[track_id] = _piece_colour(
+            head or dets, appearances, policy["profile_frames"], overlapping
+        )
     candidates = [
         u for u in record.get("unassigned", [])
         if u.get("reason") in CANDIDATE_REASONS
@@ -189,7 +262,9 @@ def build_pieces(record: dict, entities: list[int], appearances: dict, fps: floa
         for chunk in _split(dets, set(), gap):
             pieces.append(Piece(len(pieces), chunk, "candidate", None))
     for piece in pieces:
-        piece.colour = _piece_colour(piece.dets, appearances, policy["piece_colour_frames"])
+        piece.colour = _piece_colour(
+            piece.dets, appearances, policy["piece_colour_frames"], overlapping
+        )
     pieces.sort(key=lambda p: (p.start, p.end, p.index))
     return pieces, profiles
 

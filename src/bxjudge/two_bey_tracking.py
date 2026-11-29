@@ -346,11 +346,28 @@ class TwoBeyTracker:
         return k
 
     def _own(self, native_id, entity_id):
-        self.native_owners[native_id] = entity_id
+        if self.pending_merge is None:
+            self.native_owners[native_id] = entity_id
         # Anchor membership gives the whole physical track its player; a native
         # joining while the player is unknown is spatial evidence only.
         if entity_id not in self.identity_unknown_since:
             self.native_anchor_owner.setdefault(native_id, entity_id)
+
+    def _open_merge(self, frame, before):
+        """Record a merge/entanglement and release stale spatial native-ID locks."""
+        if self.pending_merge is None:
+            self.pending_merge = {
+                "start": frame,
+                "slots": before,
+                "known_before": not self.identity_unknown_since,
+            }
+            # ByteTrack IDs can scramble across a merge; keep native_anchor_owner
+            # frozen while releasing spatial locks until the tops separate cleanly.
+            self.native_owners.clear()
+            for slot in self.slots:
+                slot["native_id"] = None
+        for slot in self.slots:
+            self.identity_unknown_since.setdefault(slot["entity_id"], frame)
 
     def _reanchor(self, frame, kept, predicted):
         """Decide slot -> observation from pre-merge motion and appearance only."""
@@ -486,11 +503,18 @@ class TwoBeyTracker:
                     other
                     for other, _ in kept
                     if iou(d["box"], other["box"]) >= self.policy["duplicate_iou"]
-                    and not (
-                        d["native_id"] in self.native_owners
-                        and other["native_id"] in self.native_owners
-                        and self.native_owners[d["native_id"]]
-                        != self.native_owners[other["native_id"]]
+                    and (
+                        any(
+                            iou(other["box"], peer["box"]) < self.policy["duplicate_iou"]
+                            for peer, _ in kept
+                            if peer is not other
+                        )
+                        or not (
+                            d["native_id"] in self.native_owners
+                            and other["native_id"] in self.native_owners
+                            and self.native_owners[d["native_id"]]
+                            != self.native_owners[other["native_id"]]
+                        )
                     )
                 ),
                 None,
@@ -555,11 +579,9 @@ class TwoBeyTracker:
                 for slot, point in zip(self.slots, predicted, strict=True)
             ):
                 # Only two known identities can be re-anchored after the split;
-                # an identity already lost stays lost.
-                if self.pending_merge is None and not self.identity_unknown_since:
-                    self.pending_merge = {"start": frame, "slots": before}
-                for slot in self.slots:
-                    self.identity_unknown_since.setdefault(slot["entity_id"], frame)
+                # an identity already lost stays lost, but subsequent merges
+                # must still be recorded and clear stale native spatial locks.
+                self._open_merge(frame, before)
         self.previous = frame
         assigned = {}
         forced = None
@@ -571,18 +593,39 @@ class TwoBeyTracker:
             and len(kept) == 2
             and iou(kept[0][0]["box"], kept[1][0]["box"]) == 0
         ):
-            episode, forced = self._reanchor(frame, kept, predicted)
-            self.merge_episodes.append(episode)
-            if forced is not None:
-                start = self.pending_merge["start"]
-                for s, snapshot in zip(self.slots, self.pending_merge["slots"], strict=True):
-                    # The merged box may have fed one slot's appearance.
-                    if snapshot["appearance"] is not None:
-                        s["appearance"] = snapshot["appearance"].copy()
-                    del self.identity_unknown_since[s["entity_id"]]
-                    self.identity_unknown_intervals.setdefault(
-                        s["entity_id"], []
-                    ).append([start, frame - 1])
+            if self.pending_merge.get("known_before", True):
+                episode, forced = self._reanchor(frame, kept, predicted)
+                self.merge_episodes.append(episode)
+                if forced is not None:
+                    start = self.pending_merge["start"]
+                    for s, snapshot in zip(self.slots, self.pending_merge["slots"], strict=True):
+                        # The merged box may have fed one slot's appearance.
+                        if snapshot["appearance"] is not None:
+                            s["appearance"] = snapshot["appearance"].copy()
+                        del self.identity_unknown_since[s["entity_id"]]
+                        self.identity_unknown_intervals.setdefault(
+                            s["entity_id"], []
+                        ).append([start, frame - 1])
+                else:
+                    self.native_owners.clear()
+                    for s in self.slots:
+                        s["native_id"] = None
+            else:
+                self.merge_episodes.append({
+                    "merge_frame": self.pending_merge["start"],
+                    "split_frame": frame,
+                    "slot_entities": [s["entity_id"] for s in self.pending_merge["slots"]],
+                    "slot_native_ids": [s["native_id"] for s in self.pending_merge["slots"]],
+                    "observation_native_ids": [d["native_id"] for d, _ in kept],
+                    "motion_margin": None,
+                    "appearance_margin": None,
+                    "votes": {"motion": None, "appearance": None},
+                    "decision": "unknown",
+                    "reason": "prior_identity_unknown",
+                })
+                self.native_owners.clear()
+                for s in self.slots:
+                    s["native_id"] = None
             self.pending_merge = None
         if forced is not None:
             assigned = dict(enumerate(forced))
@@ -633,6 +676,13 @@ class TwoBeyTracker:
                 if j < len(kept) and costs[i, j] < self.policy["unmatched_cost"]
             }
         reseed = self._eliminate(frame, kept, assigned, predicted)
+        if (
+            forced is None
+            and len(assigned) == 2
+            and iou(kept[assigned[0]][0]["box"], kept[assigned[1]][0]["box"])
+            >= self.policy["duplicate_iou"]
+        ):
+            self._open_merge(frame, before)
         used = set(assigned.values())
         for i, s in enumerate(self.slots):
             if i not in assigned:
@@ -771,6 +821,7 @@ class TwoBeyTracker:
                 d["reason"] == "duplicate_box"
                 and d.get("duplicate_kind") != "contained"
                 and d["native_id"] not in self.native_owners
+                and d["duplicate_of"] in self.native_owners
                 and any(r["native_id"] == d["duplicate_of"] for r in observed)
             ):
                 self._own(d["native_id"], self.native_owners[d["duplicate_of"]])
