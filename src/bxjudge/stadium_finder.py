@@ -832,8 +832,14 @@ def _fit_from_multi_keypoints(pts: np.ndarray, ok: np.ndarray, reference, mask: 
         return None, True
     # The turned view competes on the same standard as this one: when the rail supports both
     # directions about as well, the points alone decide the direction, and that is refused.
+    # When RANSAC inliers already span both near-end notch (0/1) and far-end xtreme (2/3)
+    # landmarks, allow a foreshortened/symmetric rail as long as the 180° turn is not
+    # clearly preferred by the rail.
+    kept_indices = set(np.flatnonzero(ok)[inl].tolist())
+    semantic_orientation = bool({0, 1} & kept_indices and {2, 3} & kept_indices)
+    min_gain = min(cfg.orientation_min_gain, 0.15 * _quality(fit)) if semantic_orientation else None
     if _orientation_ambiguous(mask_ref, ref_scale, model, fit, cfg, None, accept=rail_supports,
-                              max_perspective=cfg.keypoint_max_perspective):
+                              max_perspective=cfg.keypoint_max_perspective, min_gain=min_gain):
         return None, True
     return replace(fit, keypoint_inliers=int(inl.sum()), keypoint_error_px=err,
                    keypoint_rail_shift_px=shift), False
@@ -965,7 +971,8 @@ def _acceptable(fit: StadiumFit, cfg: StadiumFinderConfig) -> bool:
 def _orientation_ambiguous(mask_ref: np.ndarray, ref_scale: float, model: StadiumModel,
                            best: StadiumFit, cfg: StadiumFinderConfig,
                            confirm=None, *, accept=None,
-                           max_perspective: float | None = None) -> bool:
+                           max_perspective: float | None = None,
+                           min_gain: float | None = None) -> bool:
     """True when the fit turned 180 degrees about the rail centre is itself an acceptable fit
     explaining the rail almost as well: then the direction (X/B sides, which end holds the
     Xtreme pocket) is not determined.
@@ -998,10 +1005,11 @@ def _orientation_ambiguous(mask_ref: np.ndarray, ref_scale: float, model: Stadiu
     if hom is not None and _perspective(hom, ref_scale, _REF_LONG_EDGE / max(model.image_size)) \
             <= max_perspective:
         hypotheses.append(hom)
+    gain = cfg.orientation_min_gain if min_gain is None else min_gain
     for h in hypotheses:
         alt = _score(mask_ref, ref_scale, model, h, cfg)
         if (alt is None or not accept(alt)
-                or _quality(alt) <= _quality(best) - cfg.orientation_min_gain):
+                or _quality(alt) <= _quality(best) - gain):
             continue
         if confirm is None:
             return True

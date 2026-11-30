@@ -90,10 +90,10 @@ zone_visible_min: 0.8
 # the user's 147 labelled frames (Label Studio project 4), 24 held out; provenance in
 # weights/stadium-keypoints-20261112/manifest.json. Paths are relative to the project.
 keypoint_weights:
-  - weights/stadium-keypoints-20261112/run.pt
-  - weights/stadium-keypoints-20261112/run_aug.pt
-  - weights/stadium-keypoints-20261112/run_s1.pt
-  - weights/stadium-keypoints-20261112/run_s2.pt
+  - weights/stadium-keypoints-20261130/run.pt
+  - weights/stadium-keypoints-20261130/run_aug.pt
+  - weights/stadium-keypoints-20261130/run_s1.pt
+  - weights/stadium-keypoints-20261130/run_s2.pt
 keypoint_imgsz: 960
 # Points the ensemble is less sure of (mean confidence, mirrored predictions included) are
 # not used; occluded and out-of-frame points come out low.
