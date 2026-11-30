@@ -35,7 +35,7 @@ FOLDER_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{9,119}$")
 BATCH_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 LOG_DONE_RE = re.compile(r"^INFO\s+\S+\.mp4:\s+processing\s+", re.MULTILINE)
 
-EXPERIMENT_KEYS = ("e1", "e1b", "e1c", "e1d", "e4", "e4b", "e4c", "e9", "e11", "e12", "e13", "vlm")
+EXPERIMENT_KEYS = ("e1", "e1b", "e1c", "e1d", "e4", "e4b", "e4c", "e9", "e9b", "e11", "e12", "e13", "vlm")
 
 
 def _rclone_env() -> dict[str, str]:
@@ -167,6 +167,7 @@ def build_experiment_configs(
 
     sf = yaml.safe_load((repo_config_dir / "stadium_finder.yaml").read_text(encoding="utf-8"))
     sf["later_windows_enabled"] = bool(flags["e9"])
+    sf["keypoint_pair_rail_fallback_enabled"] = bool(flags["e9b"])
 
     written = {
         "dynamic_calibration": out_dir / "dynamic_calibration.yaml",

@@ -93,9 +93,17 @@ class StadiumFinderConfig:
     # older config copies keep loading; callers enable it for fixed cameras only.
     later_windows_enabled: bool = False
     later_windows_max_start_s: float = 30.0
+    # Optional fallback (default off): when too few keypoints survive (or only one end is seen)
+    # for a full multi-point homography, allow a confident notch (1,2) or xtreme (3,4) anchor
+    # pair to seed and confirm an anisotropic green-rail fit.
+    keypoint_pair_rail_fallback_enabled: bool = False
 
 
-_OPTIONAL = ("later_windows_enabled", "later_windows_max_start_s")
+_OPTIONAL = (
+    "later_windows_enabled",
+    "later_windows_max_start_s",
+    "keypoint_pair_rail_fallback_enabled",
+)
 _INT_FIELDS = ("model_points", "hue_halfwidth", "min_saturation", "min_value",
                "candidate_frames", "work_width", "coarse_scale_steps", "coarse_top_k",
                "refine_iterations", "keypoint_imgsz", "keypoint_min_inliers")
@@ -106,9 +114,11 @@ _FRACTIONS = ("roi_margin_frac", "max_thickness_frac", "min_component_frac", "mi
 
 
 @config_loader
-def load_stadium_finder_config(path: Path = DEFAULT_STADIUM_FINDER_CONFIG) -> StadiumFinderConfig:
+def load_stadium_finder_config(path: Path | None = None) -> StadiumFinderConfig:
     """Load the stadium-finder policy. Missing/unknown keys, wrong types, non-finite numbers
     or out-of-range values raise ``ValueError``."""
+    if path is None:
+        path = DEFAULT_STADIUM_FINDER_CONFIG
     with open(path, encoding="utf-8") as f:
         raw = yaml.safe_load(f)
     if not isinstance(raw, dict):
@@ -123,7 +133,8 @@ def load_stadium_finder_config(path: Path = DEFAULT_STADIUM_FINDER_CONFIG) -> St
         if name not in raw:
             continue
         v = raw[name]
-        if name in ("edge_refinement", "later_windows_enabled"):
+        if name in ("edge_refinement", "later_windows_enabled",
+                    "keypoint_pair_rail_fallback_enabled"):
             if not isinstance(v, bool):
                 raise ValueError(f"{path}: {name} must be true or false, got {v!r}")
         elif name == "model_template":
@@ -644,6 +655,190 @@ def fit_stadium(mask: np.ndarray, model: StadiumModel, cfg: StadiumFinderConfig,
     return best
 
 
+_PAIR_FALLBACK_PAIRS: tuple[tuple[int, int], ...] = (
+    (0, 1),  # notch_left, notch_right ("1, 2")
+    (2, 3),  # xtreme_left, xtreme_right ("3, 4")
+)
+_PAIR_SEED_PERCENTILES = (1.0, 99.0)
+_PAIR_SEED_SCALE_MARGIN = 2.5
+
+
+def _pair_rail_seed(pair: tuple[int, int], q0: np.ndarray, q1: np.ndarray,
+                    ref_arr: np.ndarray, model: StadiumModel, mask_ref: np.ndarray,
+                    ref_scale: float, cfg: StadiumFinderConfig) -> np.ndarray | None:
+    """Anisotropic affine seed (model px -> frame px) from one anchor pair and the rail mask.
+
+    Rail pixels are projected onto the anchor pair's rotated axis so the bounding percentiles
+    estimate ``(sx, sy)`` independently of camera roll and vertical tilt foreshortening."""
+    ys, xs = np.nonzero(mask_ref > 0)
+    if len(xs) < 10:
+        return None
+    p0, p1 = ref_arr[pair[0]], ref_arr[pair[1]]
+    dp, dq = p1 - p0, q1 - q0
+    if float(np.linalg.norm(dp)) < 1e-6 or float(np.linalg.norm(dq)) < 1e-6:
+        return None
+    mr_w = float(model.rail[:, 0].max() - model.rail[:, 0].min())
+    mr_h = float(model.rail[:, 1].max() - model.rail[:, 1].min())
+    if mr_w <= 0.0 or mr_h <= 0.0:
+        return None
+    dtheta = math.atan2(float(dq[1]), float(dq[0])) - math.atan2(float(dp[1]), float(dp[0]))
+    c, s = math.cos(dtheta), math.sin(dtheta)
+    u = c * xs + s * ys
+    v = -s * xs + c * ys
+    u_lo, u_hi = np.percentile(u, _PAIR_SEED_PERCENTILES)
+    v_lo, v_hi = np.percentile(v, _PAIR_SEED_PERCENTILES)
+    if u_hi <= u_lo or v_hi <= v_lo:
+        return None
+    sx = float(u_hi - u_lo) / mr_w
+    sy = float(v_hi - v_lo) / mr_h
+    model_scale = _REF_LONG_EDGE / max(model.image_size)
+    lo = cfg.coarse_scale_min / _PAIR_SEED_SCALE_MARGIN
+    hi = cfg.coarse_scale_max * _PAIR_SEED_SCALE_MARGIN
+    if not (lo <= sx / model_scale <= hi and lo <= sy / model_scale <= hi):
+        return None
+    a = np.array([[c, -s], [s, c]], np.float64) @ np.diag([sx, sy])
+    t = 0.5 * (q0 + q1) - a @ (0.5 * (p0 + p1))
+    h_ref = np.eye(3, dtype=np.float64)
+    h_ref[:2, :2] = a
+    h_ref[:2, 2] = t
+    return np.diag([1.0 / ref_scale, 1.0 / ref_scale, 1.0]) @ h_ref
+
+
+def _fit_from_anchor_pair_and_rail(pts: np.ndarray, ok: np.ndarray, reference,
+                                   mask: np.ndarray, model: StadiumModel,
+                                   cfg: StadiumFinderConfig) -> StadiumFit | None:
+    """Fallback fit from confident anchor pair(s) plus the green rail, or ``None``.
+
+    Each confident anchor pair seeds an anisotropic rail fit (affine, then homography within
+    ``max_perspective`` when coverage is close). A candidate must pass full rail coverage,
+    notch/quadrant visibility, 180-degree orientation ambiguity, and project every confident
+    anchor within ``keypoint_max_error_px``."""
+    ref_arr = reference.array()
+    if len(ok) != len(ref_arr):
+        return None
+    pairs = [pair for pair in _PAIR_FALLBACK_PAIRS if ok[pair[0]] and ok[pair[1]]]
+    if not pairs:
+        return None
+    fh, fw = mask.shape[:2]
+    ref_scale = _REF_LONG_EDGE / max(fw, fh)
+    model_scale = _REF_LONG_EDGE / max(model.image_size)
+    rw, rh = round(fw * ref_scale), round(fh * ref_scale)
+    mask_ref = cv2.resize(mask, (rw, rh), interpolation=cv2.INTER_AREA)
+    mask_ref = np.where(mask_ref > 0, 255, 0).astype(np.uint8)
+    anchor_idx = [i for pair in pairs for i in pair]
+
+    def accept(f: StadiumFit | None) -> bool:
+        return (f is not None and f.coverage >= cfg.min_coverage
+                and f.precision >= cfg.keypoint_min_rail_precision
+                and f.rail_in_frame >= cfg.min_rail_in_frame
+                and f.notch_coverage >= cfg.min_notch_coverage
+                and f.quadrant_coverage >= cfg.min_quadrant_coverage)
+
+    best: tuple[tuple[float, float, float], StadiumFit, float] | None = None
+    for pair in pairs:
+        h0 = _pair_rail_seed(pair, pts[pair[0], :2] * ref_scale, pts[pair[1], :2] * ref_scale,
+                             ref_arr, model, mask_ref, ref_scale, cfg)
+        if h0 is None:
+            continue
+        ha = _refine(mask_ref, ref_scale, model, h0, cfg, cv2.MOTION_AFFINE)
+        if ha is None:
+            continue
+        fa = _score(mask_ref, ref_scale, model, ha, cfg)
+        cands: list[tuple[np.ndarray, StadiumFit]] = []
+        if fa is not None:
+            cands.append((ha, fa))
+            if fa.coverage >= cfg.min_coverage - _HOMOGRAPHY_SKIP:
+                hh = _refine(mask_ref, ref_scale, model, ha, cfg, cv2.MOTION_HOMOGRAPHY)
+                if hh is not None and _perspective(hh, ref_scale, model_scale) <= cfg.max_perspective:
+                    fh_fit = _score(mask_ref, ref_scale, model, hh, cfg)
+                    if fh_fit is not None:
+                        cands.append((hh, fh_fit))
+        for h, fit in cands:
+            if not accept(fit):
+                continue
+            pa = _project(h, ref_arr[anchor_idx])
+            a_err = float(np.linalg.norm(pa - pts[anchor_idx, :2], axis=1).max() * ref_scale)
+            if not np.isfinite(a_err) or a_err > cfg.keypoint_max_error_px:
+                continue
+            key = (-a_err, round(_quality(fit) / _QUALITY_TIE), -fit.mean_error_px)
+            if best is None or key > best[0]:
+                best = (key, fit, a_err)
+    if best is None:
+        return None
+    _, fit, a_err = best
+    if _orientation_ambiguous(mask_ref, ref_scale, model, fit, cfg, None, accept=accept,
+                              max_perspective=cfg.max_perspective):
+        return None
+    return replace(fit, keypoint_inliers=len(anchor_idx), keypoint_error_px=a_err,
+                   keypoint_rail_shift_px=0.0)
+
+
+def _fit_from_multi_keypoints(pts: np.ndarray, ok: np.ndarray, reference, mask: np.ndarray,
+                              model: StadiumModel,
+                              cfg: StadiumFinderConfig) -> tuple[StadiumFit | None, bool]:
+    """Full multi-point homography fit plus rail verification.
+
+    Returns ``(fit, rail_vetoed)``: ``rail_vetoed`` is ``True`` only when enough well-spread
+    keypoints formed a low-error homography that the green rail explicitly rejected."""
+    if ok.sum() < cfg.keypoint_min_inliers:
+        return None, False
+    fh, fw = mask.shape[:2]
+    ref_scale = _REF_LONG_EDGE / max(fw, fh)
+    src, dst = reference.array()[ok], pts[ok, :2]
+    h, inl = cv2.findHomography(src, dst, cv2.RANSAC, cfg.keypoint_ransac_px / ref_scale)
+    if h is None or inl is None:
+        return None, False
+    inl = inl.ravel().astype(bool)
+    if inl.sum() < cfg.keypoint_min_inliers:
+        return None, False
+    h, _ = cv2.findHomography(src[inl], dst[inl], 0)  # least squares on the inliers
+    if h is None or not np.isfinite(h).all() or h[2, 2] == 0:
+        return None, False
+    h = h / h[2, 2]
+    cx, cy = model.rail.mean(0)
+    s = src[inl]
+    if not ((s[:, 0] < cx).any() and (s[:, 0] > cx).any()
+            and (s[:, 1] < cy).any() and (s[:, 1] > cy).any()):
+        return None, False
+    err = float(np.linalg.norm(_project(h, s) - dst[inl], axis=1).mean() * ref_scale)
+    if not np.isfinite(err) or err > cfg.keypoint_max_error_px:
+        return None, False
+    if _perspective(h, ref_scale, _REF_LONG_EDGE / max(model.image_size)) > \
+            cfg.keypoint_max_perspective:
+        return None, False
+    rw, rh = round(fw * ref_scale), round(fh * ref_scale)
+    mask_ref = cv2.resize(mask, (rw, rh), interpolation=cv2.INTER_AREA)
+    mask_ref = np.where(mask_ref > 0, 255, 0).astype(np.uint8)
+
+    def rail_supports(f: StadiumFit | None) -> bool:
+        return (f is not None and f.coverage >= cfg.keypoint_min_rail_coverage
+                and f.precision >= cfg.keypoint_min_rail_precision)
+
+    fit = _score(mask_ref, ref_scale, model, h, cfg)
+    if not rail_supports(fit):
+        return None, True
+    # The rail pulls the fit to the view it shows, and each judged zone must stay near where
+    # the rail puts it: a fit right on average can still have one pocket off (Codex re-review
+    # 2026-11-12 High). The rail is a coarse check, not the truth: on the labelled frames the
+    # refined fit is further from the labels than the keypoint fit (worst zone median 19 vs
+    # 13 px), so the keypoint fit is kept and only gross errors are caught (worst zone moved
+    # by refinement on correct fits: median 20, p95 41 px). A failed refinement gives no
+    # support.
+    hr = _refine(mask_ref, ref_scale, model, h, cfg, cv2.MOTION_HOMOGRAPHY)
+    if hr is None:
+        return None, True
+    shift = _worst_zone_shift(model, h, hr) * ref_scale
+    if not np.isfinite(shift) or shift > cfg.keypoint_max_rail_shift_px:
+        return None, True
+    # The turned view competes on the same standard as this one: when the rail supports both
+    # directions about as well, the points alone decide the direction, and that is refused.
+    if _orientation_ambiguous(mask_ref, ref_scale, model, fit, cfg, None, accept=rail_supports,
+                              max_perspective=cfg.keypoint_max_perspective):
+        return None, True
+    return replace(fit, keypoint_inliers=int(inl.sum()), keypoint_error_px=err,
+                   keypoint_rail_shift_px=shift), False
+
+
 def fit_from_keypoints(points: np.ndarray, reference, mask: np.ndarray, model: StadiumModel,
                        cfg: StadiumFinderConfig) -> StadiumFit | None:
     """Homography from the template's 10 reference points to the predicted ``points``
@@ -663,66 +858,22 @@ def fit_from_keypoints(points: np.ndarray, reference, mask: np.ndarray, model: S
     least ``keypoint_min_rail_precision`` of the frame's rail, and the fit turned 180 degrees,
     refined on the rail, must explain it clearly worse (``_orientation_ambiguous``, as the rail
     path): points that agree with each other but describe the stadium turned round (Xtreme at
-    the near end, the Over pockets swapped) are refused (Codex review 2026-11-12 High)."""
+    the near end, the Over pockets swapped) are refused (Codex review 2026-11-12 High).
+
+    When ``cfg.keypoint_pair_rail_fallback_enabled`` is ``True`` and the keypoints lack enough
+    spread for a full homography (never overriding a rail veto), a confident anchor pair plus
+    the green rail may still produce a verified fit."""
     check_keypoint_reference(reference, model)
     pts = np.asarray(points, np.float64).reshape(-1, 3)
     ok = np.isfinite(pts).all(1) & (pts[:, 2] >= cfg.keypoint_min_conf)
-    if ok.sum() < cfg.keypoint_min_inliers or not (mask > 0).any():
+    if not (mask > 0).any():
         return None
-    fh, fw = mask.shape[:2]
-    ref_scale = _REF_LONG_EDGE / max(fw, fh)
-    src, dst = reference.array()[ok], pts[ok, :2]
-    h, inl = cv2.findHomography(src, dst, cv2.RANSAC, cfg.keypoint_ransac_px / ref_scale)
-    if h is None or inl is None:
+    fit, rail_vetoed = _fit_from_multi_keypoints(pts, ok, reference, mask, model, cfg)
+    if fit is not None:
+        return fit
+    if rail_vetoed or not cfg.keypoint_pair_rail_fallback_enabled:
         return None
-    inl = inl.ravel().astype(bool)
-    if inl.sum() < cfg.keypoint_min_inliers:
-        return None
-    h, _ = cv2.findHomography(src[inl], dst[inl], 0)  # least squares on the inliers
-    if h is None or not np.isfinite(h).all() or h[2, 2] == 0:
-        return None
-    h = h / h[2, 2]
-    cx, cy = model.rail.mean(0)
-    s = src[inl]
-    if not ((s[:, 0] < cx).any() and (s[:, 0] > cx).any()
-            and (s[:, 1] < cy).any() and (s[:, 1] > cy).any()):
-        return None
-    err = float(np.linalg.norm(_project(h, s) - dst[inl], axis=1).mean() * ref_scale)
-    if not np.isfinite(err) or err > cfg.keypoint_max_error_px:
-        return None
-    if _perspective(h, ref_scale, _REF_LONG_EDGE / max(model.image_size)) > \
-            cfg.keypoint_max_perspective:
-        return None
-    rw, rh = round(fw * ref_scale), round(fh * ref_scale)
-    mask_ref = cv2.resize(mask, (rw, rh), interpolation=cv2.INTER_AREA)
-    mask_ref = np.where(mask_ref > 0, 255, 0).astype(np.uint8)
-    def rail_supports(f: StadiumFit | None) -> bool:
-        return (f is not None and f.coverage >= cfg.keypoint_min_rail_coverage
-                and f.precision >= cfg.keypoint_min_rail_precision)
-
-    fit = _score(mask_ref, ref_scale, model, h, cfg)
-    if not rail_supports(fit):
-        return None
-    # The rail pulls the fit to the view it shows, and each judged zone must stay near where
-    # the rail puts it: a fit right on average can still have one pocket off (Codex re-review
-    # 2026-11-12 High). The rail is a coarse check, not the truth: on the labelled frames the
-    # refined fit is further from the labels than the keypoint fit (worst zone median 19 vs
-    # 13 px), so the keypoint fit is kept and only gross errors are caught (worst zone moved
-    # by refinement on correct fits: median 20, p95 41 px). A failed refinement gives no
-    # support.
-    hr = _refine(mask_ref, ref_scale, model, h, cfg, cv2.MOTION_HOMOGRAPHY)
-    if hr is None:
-        return None
-    shift = _worst_zone_shift(model, h, hr) * ref_scale
-    if not np.isfinite(shift) or shift > cfg.keypoint_max_rail_shift_px:
-        return None
-    # The turned view competes on the same standard as this one: when the rail supports both
-    # directions about as well, the points alone decide the direction, and that is refused.
-    if _orientation_ambiguous(mask_ref, ref_scale, model, fit, cfg, None, accept=rail_supports,
-                              max_perspective=cfg.keypoint_max_perspective):
-        return None
-    return replace(fit, keypoint_inliers=int(inl.sum()), keypoint_error_px=err,
-                   keypoint_rail_shift_px=shift)
+    return _fit_from_anchor_pair_and_rail(pts, ok, reference, mask, model, cfg)
 
 
 def check_keypoint_reference(reference, model: StadiumModel) -> None:
@@ -1121,7 +1272,11 @@ def _find_in_window(video, model, cfg, acfg, fps, start, *, hwaccel, keypoints,
             agree = [f for f in kfits if float(np.linalg.norm(f[3] - zones, axis=1).mean())
                      * (_REF_LONG_EDGE / max(frame.shape[:2])) <= cfg.keypoint_agreement_px]
             if len(agree) >= 2:
-                idx, frame, fit, _ = min(agree, key=lambda f: (f[2].keypoint_error_px, f[0]))
+                idx, frame, fit, _ = min(
+                    agree,
+                    key=lambda f: (f[2].keypoint_inliers < cfg.keypoint_min_inliers,
+                                   f[2].keypoint_error_px, f[0]),
+                )
                 return found(idx, frame, fit, len(agree), "keypoints")
     fits: list[tuple[int, np.ndarray, StadiumFit, np.ndarray]] = []
     for pixels, idx, frame, mask in samples[:cfg.candidate_frames]:

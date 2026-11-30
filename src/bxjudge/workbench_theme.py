@@ -283,6 +283,7 @@ def render_dispatch_page() -> str:
       <label><input type="checkbox" data-flag="e4b"> E4b 停轉前連續觀察防護</label>
       <label><input type="checkbox" data-flag="e4c"> E4c 傾倒形變／嚴格靜止閘門</label>
       <label><input type="checkbox" data-flag="e9"> E9 開頭遮擋往後找場地</label>
+      <label><input type="checkbox" data-flag="e9b"> E9b 關鍵點對（1,2／3,4）＋綠軌保底找場地</label>
       <label><input type="checkbox" data-flag="e11"> E11 全程身分接回（顏色＋軌跡）</label>
       <label><input type="checkbox" data-flag="e12"> E12 比賽起點／落地備援</label>
       <label><input type="checkbox" data-flag="e13"> E13 分級覆核</label>

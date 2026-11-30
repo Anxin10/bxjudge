@@ -209,7 +209,11 @@ def keypoint_snapshot(video: Path, out_dir: Path, tools: StadiumTools, autocalib
     if found is None or found.method != "keypoints":
         if not (allow_single and fits):
             return None, found
-        idx, frame, fit = min(fits, key=lambda f: (f[2].keypoint_error_px, f[0]))
+        idx, frame, fit = min(
+            fits,
+            key=lambda f: (f[2].keypoint_inliers < tools.cfg.keypoint_min_inliers,
+                           f[2].keypoint_error_px, f[0]),
+        )
         found = _single_fit_stadium(video, tools.model, idx, frame, fit)
     snap = save_snapshot(out_dir, "keypoints", found.calibration, found.frame,
                          score=found.fit.coverage, homography=found.fit.homography,

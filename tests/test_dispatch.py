@@ -330,3 +330,64 @@ def test_all_on_turns_on_e11_to_e13(tmp_path):
     assert dyn["conditional_gap_max_s"] == 2.0 and dyn["conditional_gap_max_error_px"] == 8.0
     stable = dp.resolve_flags()
     assert not any(stable[k] for k in ("e11", "e12", "e13"))
+
+
+def test_default_stadium_finder_config_override_takes_effect(tmp_path, monkeypatch):
+    """dispatch_runner rebinds stadium_finder.DEFAULT_STADIUM_FINDER_CONFIG per job; a no-arg
+    load_stadium_finder_config() call (as load_stadium_tools makes) must read that job YAML."""
+    from bxjudge import stadium_finder as sf
+
+    sf_path = tmp_path / "stadium_finder.yaml"
+    raw = yaml.safe_load(sf.DEFAULT_STADIUM_FINDER_CONFIG.read_text(encoding="utf-8"))
+    raw["later_windows_enabled"] = True
+    raw["keypoint_pair_rail_fallback_enabled"] = True
+    sf_path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+
+    monkeypatch.setattr(sf, "DEFAULT_STADIUM_FINDER_CONFIG", sf_path)
+    cfg = sf.load_stadium_finder_config()
+    assert cfg.later_windows_enabled is True
+    assert cfg.keypoint_pair_rail_fallback_enabled is True
+
+
+def test_e9b_experiment_switch_controls_pair_rail_fallback(tmp_path):
+    stable = dp.resolve_flags(preset="stable")
+    assert stable["e9b"] is False
+    stable_written = dp.build_experiment_configs(tmp_path / "stable", stable)
+    sf_stable = yaml.safe_load(stable_written["stadium_finder"].read_text(encoding="utf-8"))
+    assert sf_stable["keypoint_pair_rail_fallback_enabled"] is False
+
+    all_on = dp.resolve_flags(preset="all_on")
+    assert all_on["e9b"] is True
+    all_written = dp.build_experiment_configs(tmp_path / "all_on", all_on)
+    sf_all = yaml.safe_load(all_written["stadium_finder"].read_text(encoding="utf-8"))
+    assert sf_all["keypoint_pair_rail_fallback_enabled"] is True
+
+    only_e9b = dp.resolve_flags(preset="stable", overrides={"e9b": True})
+    only_written = dp.build_experiment_configs(tmp_path / "only_e9b", only_e9b)
+    sf_only = yaml.safe_load(only_written["stadium_finder"].read_text(encoding="utf-8"))
+    assert sf_only["keypoint_pair_rail_fallback_enabled"] is True
+    assert sf_only["later_windows_enabled"] is False
+
+    no_e9b = dp.resolve_flags(preset="all_on", overrides={"e9b": False})
+    no_written = dp.build_experiment_configs(tmp_path / "no_e9b", no_e9b)
+    sf_no = yaml.safe_load(no_written["stadium_finder"].read_text(encoding="utf-8"))
+    assert sf_no["keypoint_pair_rail_fallback_enabled"] is False
+    assert sf_no["later_windows_enabled"] is True
+
+
+def test_dispatch_page_and_js_expose_all_experiment_flags():
+    import re
+
+    from bxjudge.workbench_theme import render_dispatch_page
+
+    html = render_dispatch_page()
+    js = (Path(__file__).resolve().parents[1] / "src" / "bxjudge" / "web" / "dispatch.js").read_text(
+        encoding="utf-8"
+    )
+    m = re.search(r"const\s+EXP_FLAGS\s*=\s*\[([^\]]+)\]", js)
+    assert m is not None
+    js_flags = re.findall(r"'([^']+)'", m.group(1))
+    assert "e9b" in dp.EXPERIMENT_KEYS
+    for key in dp.EXPERIMENT_KEYS:
+        assert f'data-flag="{key}"' in html
+        assert key in js_flags

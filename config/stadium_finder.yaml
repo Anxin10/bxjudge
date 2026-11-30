@@ -143,3 +143,9 @@ keypoint_agreement_px: 12.0
 # decides); every window still needs two agreeing fits.
 later_windows_enabled: false
 later_windows_max_start_s: 30.0
+
+# --- Anchor-pair + green-rail fallback (default off). When fewer than keypoint_min_inliers
+# points survive (or only near/far points survive) so a full keypoint homography cannot be
+# formed, allow a confident notch (1,2) or xtreme (3,4) pair to seed and confirm a rail fit
+# checked by full rail coverage, orientation ambiguity, and anchor reprojection error.
+keypoint_pair_rail_fallback_enabled: false
