@@ -12,6 +12,7 @@ import json
 import math
 import subprocess
 from collections import Counter, defaultdict
+from collections.abc import Collection, Mapping
 from dataclasses import asdict
 from pathlib import Path
 
@@ -19,7 +20,15 @@ from .autocalib import load_autocalib_config
 from .calibration import scale_calibration
 from .calibration_store import load_snapshot
 from .dynamic_calibration import read_geometry
+from .finish import AFTER_FINISH_PREFIX
+from .launch_phase import resolve_launch_frame
 from .output import effective, read_rounds
+from .review_policy import (
+    brief_track_gap_sides,
+    is_e13_waived_note,
+    load_review_policy,
+    track_gap_seconds,
+)
 from .stadium_finder import load_stadium_model
 from .two_bey_tracking import identity_unknown_at
 
@@ -88,9 +97,74 @@ def stage_states(reasons: list[str]) -> list[dict]:
     ]
 
 
-def round_summary(row: dict, review_confidence: float) -> dict:
+_REVIEW_POLICY: list[dict] = []
+_EVIDENCE_EXACT = {"X_stop_still", "B_stop_still"}
+_EVIDENCE_PREFIX = ("shake_by_bey_impact@", "shake_not_by_launcher_body@")
+
+
+def _default_review_policy() -> dict:
+    if not _REVIEW_POLICY:
+        _REVIEW_POLICY.append(load_review_policy())
+    return _REVIEW_POLICY[0]
+
+
+def partition_reasons(
+    reasons: list[str],
+    policy: dict | None = None,
+    *,
+    waived_gap_sides: Collection[str] = (),
+    gap_seconds: Mapping[str, float] | None = None,
+) -> tuple[list[str], list[dict]]:
+    """Split raw review reasons into blocking items and grouped non-blocking notes."""
+    pol = _default_review_policy() if policy is None else policy
+    relinked = "identity_relinked" in reasons
+    blocking: list[str] = []
+    info: list[dict] = []
+    anomalies: dict[str, list[str]] = {}
+    for reason in reasons:
+        if reason.startswith("video_anomaly:"):
+            head, _, span = reason.partition("@")
+            anomalies.setdefault(head, []).append(span)
+        elif reason.startswith(AFTER_FINISH_PREFIX):
+            info.append({"code": reason, "count": 1, "category": "after_finish"})
+        elif reason in _EVIDENCE_EXACT or reason.startswith(_EVIDENCE_PREFIX):
+            info.append({"code": reason, "count": 1, "category": "evidence"})
+        elif relinked and reason == "id_swap_risk":
+            info.append({"code": reason, "count": 1, "category": "resolved"})
+        elif is_e13_waived_note(
+            reason, pol, relinked=False, waived_gap_sides=waived_gap_sides
+        ):
+            entry = {"code": reason, "count": 1, "category": "advisory"}
+            if reason.startswith("track_evidence_gap@") and gap_seconds:
+                side = reason.partition("@")[2]
+                if side in gap_seconds:
+                    entry["gap_s"] = round(float(gap_seconds[side]), 2)
+            info.append(entry)
+        else:
+            blocking.append(reason)
+    for code, spans in anomalies.items():
+        non_empty = [s for s in spans if s]
+        entry: dict = {"code": code, "count": len(spans), "category": "video_anomaly"}
+        if non_empty:
+            entry["first_span"] = non_empty[0]
+            if len(non_empty) > 1:
+                entry["last_span"] = non_empty[-1]
+        info.append(entry)
+    return blocking, info
+
+
+def round_summary(
+    row: dict,
+    review_confidence: float,
+    *,
+    waived_gap_sides: Collection[str] = (),
+    gap_seconds: Mapping[str, float] | None = None,
+) -> dict:
     shown = effective(row)
     reasons = list(row.get("review_reasons") or [])
+    blocking, info = partition_reasons(
+        reasons, waived_gap_sides=waived_gap_sides, gap_seconds=gap_seconds
+    )
     confidence = float(shown.get("confidence") or 0.0)
     finish = shown.get("finish")
     review = bool(row.get("needs_review")) and not row.get("reviewed")
@@ -106,6 +180,9 @@ def round_summary(row: dict, review_confidence: float) -> dict:
         "threshold": review_confidence,
         "above_threshold": confidence >= review_confidence,
         "reasons": reasons,
+        "blocking_reasons": blocking,
+        "info_reasons": info,
+        "info_count": sum(item["count"] for item in info),
         "reviewed": bool(row.get("reviewed")),
         "t_launch": row.get("t_launch"),
         "t_end": row.get("t_end"),
@@ -344,6 +421,70 @@ def store_counts(stores: dict[str, Path]) -> dict:
     }
 
 
+def _battle_start_note(reasons: list[str]) -> int | None:
+    for reason in reasons:
+        if reason.startswith("geometry_window_from_battle_start@"):
+            raw = reason.split("@", 1)[1]
+            if raw.isdigit():
+                return int(raw)
+    return None
+
+
+def resolve_view_launch_frame(
+    row: dict,
+    geometry: dict | None,
+    base_frame: int | None,
+    end_frame: int | None,
+) -> tuple[int | None, str]:
+    """Align the view's launch frame to observed release, else battle_start, else round start."""
+    if base_frame is None:
+        return None, "round_start"
+    if geometry is None:
+        return base_frame, "round_start"
+    number = str(row["round"])
+    round_releases = (
+        ((geometry.get("launch_timing") or {}).get("round_releases") or {}).get(number)
+        or {}
+    )
+    phase_releases = (
+        ((geometry.get("phase") or {}).get("releases") or {})
+        if end_frame is not None
+        else {}
+    )
+    upper = end_frame if end_frame is not None and end_frame >= base_frame else max(
+        [base_frame]
+        + [
+            int(p["frame"])
+            for p in round_releases.values()
+            if isinstance(p, dict) and isinstance(p.get("frame"), int)
+        ]
+    )
+    release_frame = resolve_launch_frame(
+        base_frame,
+        upper,
+        phase_releases=phase_releases,
+        round_releases=round_releases,
+    )
+    if release_frame != base_frame or any(
+        (isinstance(p, dict) and p.get("frame") == base_frame)
+        for p in round_releases.values()
+    ) or any(f == base_frame for f in phase_releases.values()):
+        return release_frame, "release"
+    battle_start = _battle_start_note(list(row.get("review_reasons") or []))
+    if battle_start is not None:
+        battle_upper = (
+            end_frame
+            if end_frame is not None and end_frame >= base_frame
+            else max(base_frame, battle_start)
+        )
+        resolved = resolve_launch_frame(
+            base_frame, battle_upper, battle_start=battle_start
+        )
+        if resolved == battle_start:
+            return resolved, "battle_start"
+    return base_frame, "round_start"
+
+
 def build_view(
     run: Path, review_confidence: float, stores: dict[str, Path] | None = None
 ) -> dict:
@@ -362,11 +503,30 @@ def build_view(
     for row in sorted(rows, key=lambda r: (r["video"], r["round"])):
         video, number = row["video"], row["round"]
         info = videos.get(video) or {}
-        summary = round_summary(row, review_confidence)
         sides, times = pack_trajectory(
             run / "trajectories" / f"{Path(video).stem}_r{number}.csv"
         )
         fps = _fps(times)
+        end_t = row.get("t_end")
+        end_frame = round(end_t * fps) if isinstance(end_t, (int, float)) else None
+        pol = _default_review_policy()
+        frames_by_side = {side: [p[6] for p in pts] for side, pts in sides.items()}
+        gap_seconds = (
+            track_gap_seconds(frames_by_side, end_frame, fps)
+            if sides and end_frame is not None
+            else {}
+        )
+        waived_gap_sides = (
+            brief_track_gap_sides(frames_by_side, end_frame, fps, pol)
+            if sides and end_frame is not None
+            else set()
+        )
+        summary = round_summary(
+            row,
+            review_confidence,
+            waived_gap_sides=waived_gap_sides,
+            gap_seconds=gap_seconds,
+        )
         evidence = row["geometry_evidence"]
         key_evidence = (
             (
@@ -401,7 +561,12 @@ def build_view(
             if rail:
                 calibration["rail"] = rail
         launch = row.get("t_launch")
-        launch_frame = round(launch * fps) if isinstance(launch, (int, float)) else None
+        base_frame = round(launch * fps) if isinstance(launch, (int, float)) else None
+        launch_frame, launch_source = resolve_view_launch_frame(
+            row, geometry, base_frame, end_frame
+        )
+        if launch_frame is not None and launch_frame != base_frame:
+            summary["t_launch"] = times.get(launch_frame, launch_frame / fps)
         key = f"{Path(video).stem}_r{number}"
         provenance = row.get("detector_provenance") or {}
         two_bey = geometry.get("two_bey_tracking") if geometry else None
@@ -413,13 +578,14 @@ def build_view(
         payloads[key] = {
             **summary,
             "key": key,
+            "launch_source": launch_source,
             "src": "/video/" + video if info.get("source_video") else None,
             "fps": fps,
             "media_offset": offsets.setdefault(
                 video, media_offset(info.get("source_video"))
             ),
             "coordinate_size": (calibration or {}).get("frame_size") or [1280, 720],
-            "stages": stage_states(summary["reasons"]),
+            "stages": stage_states(summary["blocking_reasons"]),
             "geometry": stadium_zones(calibration, geometry, launch_frame),
             "calibration": {
                 "id": calib_id,
@@ -451,14 +617,17 @@ def build_view(
             }
             | {
                 "key": key,
-                "reason_count": len(summary["reasons"]),
+                "reason_count": len(summary["blocking_reasons"]),
+                "info_count": summary["info_count"],
                 "stages": [
                     s["id"] for s in payloads[key]["stages"] if s["status"] == "flag"
                 ],
             }
         )
     reasons = Counter(
-        r.split("@", 1)[0] for row in rows for r in row.get("review_reasons") or []
+        r.split("@", 1)[0]
+        for payload in payloads.values()
+        for r in payload["blocking_reasons"]
     )
     index = {
         "run": str(run),

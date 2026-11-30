@@ -553,3 +553,40 @@ def battle_start_from_tracks(tracks, in_battle, start, end):
     if len(tracks) != 2 or len(firsts) != 2:
         return None
     return max(firsts)
+
+
+def resolve_launch_frame(
+    start: int,
+    end: int,
+    *,
+    phase_releases: dict | None = None,
+    round_releases: dict | None = None,
+    battle_start: int | None = None,
+    max_frame: int | None = None,
+) -> int:
+    """Resolve the round's launch frame: observed release first, then battle_start, else start.
+
+    Considers strict ``phase_releases`` (values are frames) and two-bey ``round_releases``
+    (values are proof dicts containing ``"frame"``), keeping only frames inside
+    ``[start, upper]`` where ``upper = min(end, max_frame)`` when ``max_frame`` is given.
+    """
+    if type(start) is not int or type(end) is not int or end < start:
+        raise ValueError("invalid round span")
+    upper = min(end, max_frame) if max_frame is not None else end
+    candidates: list[int] = []
+    for f in (phase_releases or {}).values():
+        if isinstance(f, int) and not isinstance(f, bool) and start <= f <= upper:
+            candidates.append(f)
+    for proof in (round_releases or {}).values():
+        f = proof.get("frame") if isinstance(proof, dict) else proof
+        if isinstance(f, int) and not isinstance(f, bool) and start <= f <= upper:
+            candidates.append(f)
+    if candidates:
+        return min(candidates)
+    if (
+        isinstance(battle_start, int)
+        and not isinstance(battle_start, bool)
+        and start <= battle_start <= upper
+    ):
+        return battle_start
+    return start

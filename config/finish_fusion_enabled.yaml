@@ -11,9 +11,10 @@ still_max_rot_rate_deg: 0.3
 still_min_laplacian_var: 80.0
 
 # Precession noise suppression for reversal stops (6 frames = 50 ms at 120 FPS,
-# preventing period-4 blade-passing optical-flow strobes on spinning winners)
+# preventing period-4 blade-passing optical-flow strobes on spinning winners;
+# 100.0 accepts sharp fallen tops behind the translucent stadium shroud)
 reverse_frames: 6
-reverse_min_laplacian_var: 180.0
+reverse_min_laplacian_var: 100.0
 
 # Terminal stop persistence guard (pixels across stadium before considering motion resumed;
 # requires sustained consecutive frames so a brief post-finish hand sweep does not kill a stop)

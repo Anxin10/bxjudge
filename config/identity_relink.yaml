@@ -32,9 +32,10 @@ motion_speed_ratio_per_s: 0.5
 motion_velocity_horizon_s: 0.1
 motion_cost_cap: 4.0
 
-# Dropping a piece as a stray box: expensive for the tracker's own pieces,
-# cheap for boxes the tracker could not assign.
-drop_cost_tracked: 6.0
+# Dropping a piece as a stray box: strictly above maximum assignment cost
+# (colour + local_colour + local_size + motion_cap = 9.5) for tracked pieces so
+# real tracks are never deleted after a recovery jump; cheap for unassigned strays.
+drop_cost_tracked: 10.0
 drop_cost_candidate: 0.8
 
 # Pieces of one top may touch by this many frames (box hand-over).

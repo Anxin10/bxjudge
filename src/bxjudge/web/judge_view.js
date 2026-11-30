@@ -5,25 +5,62 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const fx=()=>window.BXFX||{count:(el,v,d)=>{el.textContent=Number(v).toFixed(d??2);},glitch(){},reveal(){},flowDots(){},on:()=>false};
 const STAGE_X={detect:10,track:132,geometry:254,identity:376,finish:498};
 const REASON_TEXT={
- two_bey_tracking_requires_review:'兩顆追蹤需覆核',two_bey_unassigned_identity_unknown:'有未指派觀測、身分不明',
- two_bey_singleton_segment:'只追到單顆片段',two_bey_unassigned_observations:'有未指派的觀測',
+ two_bey_tracking_requires_review:'兩顆追蹤過程紀錄',two_bey_unassigned_identity_unknown:'有未指派觀測、身分不明',
+ two_bey_singleton_segment:'只追到單顆片段',two_bey_unassigned_observations:'有未指派的候選觀測',
  calibration_low_score:'場地校正分數低',calibration_geometry_missing:'場地幾何缺失',calibration_relocated:'場地校正重新定位',
- identity_unanchored:'X／B 身分未錨定',track_missing:'軌跡缺失',track_evidence_missing:'軌跡證據缺失',
+ geometry_window_from_battle_start:'自開戰格起計場地幾何',launch_timing_unknown:'發射時機未觀測',
+ identity_unanchored:'X／B 身分未錨定',identity_inferred_from_observed_pair:'依雙顆觀測推斷身分',
+ identity_relinked:'已執行 E11 身分重連',identity_relink_forced:'身分重連（強制配對）',
+ identity_relink_trajectory:'身分重連（軌跡續接）',identity_relink_colour:'身分重連（外觀比對）',
+ identity_relink_dropped:'身分重連（略過雜訊框）',
+ track_missing:'軌跡缺失',track_evidence_missing:'軌跡證據缺失',
  track_lost:'追蹤中斷',track_evidence_gap:'軌跡證據有缺口',finish_unknown:'終結方式未知',id_swap_risk:'可能身分互換',
  stadium_motion_unknown:'場地晃動原因未知',stop_evidence_missing:'停轉證據缺失',
  landing_timing_unknown:'落地時間不明',launch_release_unobserved:'沒看到發射放開',shake_cause_unknown:'場地晃動原因不明',
  shake_by_bey_impact:'陀螺撞擊造成晃動',shake_not_by_launcher_body:'晃動非發射器造成',identity_after_merge_unknown:'交疊後身分不明',
- identity_recovered_after_merge:'交疊後身分已恢復（需確認）',air_evidence_incomplete:'空中證據不完整',pocket_entry_unconfirmed:'入袋未確認',
- exit_returned:'出界後又回場',position_unknown:'位置不明',track_evidence_duplicate:'軌跡證據重複',finish_candidate_voided:'終結候選被撤銷',
- after_finish:'終結後',X_stop_still:'停轉判定矛盾'
+ identity_recovered_after_merge:'交疊後身分已恢復',air_evidence_incomplete:'空中證據不完整',pocket_entry_unconfirmed:'入袋未確認',
+ exit_returned:'出界後復活回場',position_unknown:'位置不明',track_evidence_duplicate:'軌跡證據重複',finish_candidate_voided:'終結候選被撤銷',
+ after_finish:'終結後',video_anomaly:'影像異常'
 };
+const ANOMALY_TEXT={content_jump:'影像跳動異常',freeze:'畫面凍結異常',timestamp_gap:'時間戳缺口異常'};
+const FRAME_CODE=new Set(['geometry_window_from_battle_start','shake_by_bey_impact','shake_not_by_launcher_body','shake_cause_unknown','stadium_motion_unknown']);
 function reasonText(code){
  const [head,side]=String(code).split('@'),[base,...rest]=head.split(':');
- const t=REASON_TEXT[base]||(/_stop_/.test(base)?'停轉判定矛盾':null);
+ const stopMatch=base.match(/^([XB])_stop_(.+)$/);
+ if(stopMatch){
+  const [,who,kind]=stopMatch;
+  if(kind==='still')return `靜止停轉（${who}）`;
+  if(kind==='reversed')return `慢速反轉停轉（${who}）`;
+  return `停轉判定（${who}：${kind}）`;
+ }
+ if(base==='video_anomaly'){
+  const label=ANOMALY_TEXT[rest[0]]||'影像異常';
+  const where=side?`（f${side}）`:'';
+  return `${label}${where}`;
+ }
+ const t=REASON_TEXT[base];
  if(!t)return null;
  const sub=base==='after_finish'?(reasonText(rest.join(':'))||rest.join(':')):'';
- const where=side?side.replace(/^([XB]):(\d+)$/,'$1 · f$2'):'';
- return `${t}${sub?`：${sub}`:''}${where?`（${where}）`:''}`;
+ const countTag=base.startsWith('identity_relink_')&&rest.length===1&&/^\d+$/.test(rest[0])?` ×${rest[0]}`:'';
+ const where=side?(/^\d+$/.test(side)?`${FRAME_CODE.has(base)?'f':'#'}${side}`:side.replace(/^([XB]):(\d+)$/,'$1 · f$2')):'';
+ return `${t}${countTag}${sub?`：${sub}`:''}${where?`（${where}）`:''}`;
+}
+function noteLabel(item){
+ if(item.category==='resolved'&&item.code==='id_swap_risk')return '碰撞接近（已由 E11 重連處理）';
+ if(item.category==='advisory'&&String(item.code).startsWith('track_evidence_gap@')){
+  const who=String(item.code).split('@')[1]||'';
+  const dur=item.gap_s!=null?` · ${Number(item.gap_s).toFixed(2)}s`:'';
+  return `軌跡短暫遮擋（${who}${dur}）`;
+ }
+ const base=reasonText(item.code)||item.code;
+ return item.count>1?`${base} ×${item.count}`:base;
+}
+function noteDetail(item){
+ if(item.category==='video_anomaly'&&item.first_span){
+  const span=item.last_span?`f${item.first_span} … f${item.last_span}`:`f${item.first_span}`;
+  return `${item.code} · ${span}`;
+ }
+ return item.code;
 }
 
 let index=null,data=null,cache=new Map(),raf=0,scrubbing=false,autoStop=true;
@@ -83,7 +120,7 @@ function el(tag,attrs,parent){const n=document.createElementNS(NS,tag);for(const
 
 function renderList(){
  const list=$('round-list');
- list.innerHTML=index.rounds.map(r=>`<button type="button" role="tab" class="${r.state}" data-key="${esc(r.key)}"><b>${esc(r.video.replace(/\.mp4$/,''))} · R${r.round}</b><small>${r.state==='review'?`覆核 · ${r.reason_count} 原因`:`${esc(r.finish_label)} · ${esc(r.winner||'—')}`}</small></button>`).join('');
+ list.innerHTML=index.rounds.map(r=>`<button type="button" role="tab" class="${r.state}" data-key="${esc(r.key)}"><b>${esc(r.video.replace(/\.mp4$/,''))} · R${r.round}</b><small>${r.state==='review'?`覆核 · ${r.reason_count} 項`:`${esc(r.finish_label)} · ${esc(r.winner||'—')}`}</small></button>`).join('');
  list.addEventListener('click',e=>{const b=e.target.closest('button[data-key]');if(b)location.hash=b.dataset.key;});
 }
 
@@ -94,6 +131,7 @@ function flow(d){
  el('feGaussianBlur',{stdDeviation:'3',result:'b'},f);const m=el('feMerge',{},f);el('feMergeNode',{in:'b'},m);el('feMergeNode',{in:'SourceGraphic'},m);
  const stages=Object.fromEntries(d.stages.map(s=>[s.id,s]));
  const firstFlag=d.stages.find(s=>s.status==='flag');
+ const blocking=Array.isArray(d.blocking_reasons)?d.blocking_reasons:(d.reasons||[]);
  const edges=[];
  const keys=Object.keys(STAGE_X);
  keys.forEach((k,i)=>{if(i<keys.length-1)edges.push([`M${STAGE_X[k]+104} 52H${STAGE_X[keys[i+1]]}`,'']);});
@@ -108,7 +146,7 @@ function flow(d){
   node(STAGE_X[k],30,104,44,s.label,s.status==='flag'?`! ${s.reasons.length} 項`:'✓ 通過',`${s.status} ${firstFlag&&firstFlag.id===k?'active':''}`);
  }
  node(636,8,116,40,'Output 判定',d.state==='judged'?'採用':'未採用',d.state==='judged'?'ok active':'idle');
- node(636,70,116,42,'Fallback 覆核',d.state==='review'?`${d.reasons.length} 原因`:'無',d.state==='review'?'flag active':'idle');
+ node(636,70,116,42,'Fallback 覆核',d.state==='review'?(blocking.length?`${blocking.length} 項覆核`:'條件覆核'):'無',d.state==='review'?'flag active':'idle');
  node(300,150,162,44,'人工證據庫',`${Object.values(index.stores).reduce((a,b)=>a+b,0)} 份已存`,'store');
  if(stages.other)node(10,150,180,44,'其他原因',`! ${stages.other.reasons.length} 項`,'flag');
  const core=node(132,150,140,44,'核心引擎','locked · VLM 關','core');core.setAttribute('opacity','.85');
@@ -117,6 +155,9 @@ function flow(d){
 
 function details(d){
  const conf=d.confidence;
+ const blocking=Array.isArray(d.blocking_reasons)?d.blocking_reasons:(d.reasons||[]);
+ const notes=Array.isArray(d.info_reasons)?d.info_reasons:[];
+ const noteCount=Number.isFinite(d.info_count)?d.info_count:notes.reduce((a,n)=>a+(n.count||1),0);
  $('round-title').textContent=`${d.video} · 第 ${d.round} 回合`;
  const live=$('live');live.dataset.state=d.state;
  $('state-tag').textContent=d.state==='review'?'REVIEW · 待覆核':'EMIT · 已判定';
@@ -141,8 +182,35 @@ function details(d){
  $('th').textContent=d.threshold.toFixed(2);
  $('th-sign').textContent=d.above_threshold?'≥':'<';
  $('fb-state').textContent=d.state==='review'?'需要人工覆核':'未觸發';
- $('reasons').innerHTML=d.reasons.length?d.reasons.map(r=>`<li class="flag"><span>${esc(reasonText(r)||r)}${reasonText(r)?`<br><small class="mono c-grey">${esc(r)}</small>`:''}</span></li>`).join(''):'<li class="idle">沒有覆核原因</li>';
- fx().reveal($('reasons'));
+ const reasonsEl=$('reasons');
+ if(blocking.length){
+  reasonsEl.innerHTML=blocking.map(r=>{const lbl=reasonText(r);return `<li class="flag"><span>${esc(lbl||r)}${lbl?`<br><small class="mono c-grey">${esc(r)}</small>`:''}</span></li>`;}).join('');
+ }else if(d.state==='review'){
+  reasonsEl.innerHTML=`<li class="idle">無單一阻擋項目${!d.above_threshold?'（信心分數低於門檻）':'（請展開下方過程紀錄確認）'}</li>`;
+ }else{
+  reasonsEl.innerHTML='<li class="idle">沒有覆核原因</li>';
+ }
+ fx().reveal(reasonsEl);
+ let notesBox=$('reason-notes'),notesSum=$('reason-notes-summary'),notesList=$('reason-notes-list');
+ if(!notesBox&&reasonsEl?.parentElement){
+  notesBox=document.createElement('details');notesBox.id='reason-notes';notesBox.className='reason-notes';notesBox.hidden=true;
+  notesSum=document.createElement('summary');notesSum.id='reason-notes-summary';
+  notesList=document.createElement('ul');notesList.id='reason-notes-list';notesList.className='checklist notes-list';
+  notesBox.append(notesSum,notesList);reasonsEl.parentElement.append(notesBox);
+ }
+ if(notesBox&&notesSum&&notesList){
+  notesBox.open=false;
+  if(notes.length){
+   notesBox.hidden=false;
+   notesSum.textContent=`過程紀錄與備註（${notes.length} 類${noteCount>notes.length?` · 共 ${noteCount} 筆`:''}）`;
+   notesList.innerHTML=notes.map(item=>{
+    const lbl=noteLabel(item),det=noteDetail(item);
+    return `<li class="note"><span>${esc(lbl)}${lbl!==det?`<br><small class="mono c-grey">${esc(det)}</small>`:''}</span></li>`;
+   }).join('');
+  }else{
+   notesBox.hidden=true;notesList.innerHTML='';
+  }
+ }
  $('stores').innerHTML=Object.entries(index.stores).map(([k,v])=>`<li><span>${esc(k)}</span><b>${v}</b></li>`).join('')||'<li>無</li>';
  $('top-reasons').textContent=`整個 run：${index.review_count}／${index.round_count} 回合待覆核。`;
  const bar=$('bx-status');bar.dataset.state=d.state;
@@ -150,7 +218,7 @@ function details(d){
  const set=(i,label,val)=>{items[i].innerHTML=`${esc(label)} <b>${esc(val)}</b>`;};
  set(0,'回合',`${d.video.replace(/\.mp4$/,'')} R${d.round}`);
  set(1,'信心',`${conf.toFixed(2)} ${d.above_threshold?'≥':'<'} ${d.threshold.toFixed(2)}`);
- set(2,'Fallback',d.state==='review'?`ON · ${d.reasons.length}`:'OFF');
+ set(2,'Fallback',d.state==='review'?`ON · ${blocking.length}`:'OFF');
  set(3,'證據庫',Object.values(index.stores).reduce((a,b)=>a+b,0));
  if(!items[4]){const s=document.createElement('span');s.className='st-state';bar.append(s);}
  bar.querySelector('.st-state').textContent=d.state==='review'?'REVIEW':'EMIT';

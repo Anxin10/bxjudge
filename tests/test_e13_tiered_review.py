@@ -6,7 +6,14 @@ import pytest
 import yaml
 
 from bxjudge.identity import load_identity_policy
-from bxjudge.review_policy import is_advisory, load_review_policy, longest_gap_frames
+from bxjudge.review_policy import (
+    brief_track_gap_sides,
+    is_advisory,
+    is_e13_waived_note,
+    load_review_policy,
+    longest_gap_frames,
+    track_gap_confidence_factor,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -15,13 +22,93 @@ def test_off_by_default_and_policy_valid():
     assert load_identity_policy(ROOT / "config/identity.yaml")["tiered_review_enabled"] is False
     policy = load_review_policy(ROOT / "config/review_policy.yaml")
     assert policy["track_gap_penalty_min_s"] > 0
+    assert policy["track_gap_penalty_full_s"] > policy["track_gap_penalty_min_s"]
 
 
 def test_material_notes_are_never_advisory():
     advisory = load_review_policy(ROOT / "config/review_policy.yaml")["advisory_notes"]
-    for note in ("exit_returned", "exit_returned@X", "id_swap_risk", "calibration_low_score",
-                 "calibration_geometry_missing", "finish_unknown", "B_stop_reversed"):
+    for note in (
+        "id_swap_risk",
+        "calibration_low_score",
+        "calibration_geometry_missing",
+        "finish_unknown",
+        "B_stop_reversed",
+        "X_stop_reversed",
+    ):
         assert not is_advisory(note, advisory), note
+
+
+def test_exit_returned_revival_is_advisory_in_e13():
+    advisory = load_review_policy(ROOT / "config/review_policy.yaml")["advisory_notes"]
+    assert is_advisory("exit_returned", advisory)
+    assert is_advisory("exit_returned@B", advisory)
+    assert is_advisory("exit_returned@X", advisory)
+
+
+def test_id_swap_risk_waived_only_when_e11_relinked():
+    policy = load_review_policy(ROOT / "config/review_policy.yaml")
+    assert not is_e13_waived_note("id_swap_risk", policy, relinked=False)
+    assert is_e13_waived_note("id_swap_risk", policy, relinked=True)
+    assert is_e13_waived_note("exit_returned@B", policy, relinked=False)
+    assert not is_e13_waived_note("X_stop_reversed", policy, relinked=True)
+
+
+def test_brief_track_evidence_gap_waived_only_within_min_s():
+    policy = {
+        "advisory_notes": ["identity_relinked"],
+        "track_gap_penalty_min_s": 0.5,
+        "track_gap_penalty_full_s": 2.0,
+    }
+    # At 120 FPS: X has a 22-frame (0.18s <= 0.5s) blink; B has a 75-frame (0.625s > 0.5s) gap;
+    # empty/single-frame tracks are never waived.
+    frames_by_side = {
+        "X": list(range(100, 150)) + list(range(173, 300)),
+        "B": list(range(100, 150)) + list(range(226, 300)),
+    }
+    waived = brief_track_gap_sides(frames_by_side, until=280, fps=120.0, policy=policy)
+    assert waived == {"X"}
+    assert is_e13_waived_note("track_evidence_gap@X", policy, waived_gap_sides=waived)
+    assert not is_e13_waived_note("track_evidence_gap@B", policy, waived_gap_sides=waived)
+    assert not is_e13_waived_note("track_evidence_gap@X", policy, waived_gap_sides=())
+    assert brief_track_gap_sides({"X": [100]}, until=200, fps=120.0, policy=policy) == set()
+
+
+def test_graduated_track_gap_confidence_factor():
+    policy = {
+        "advisory_notes": ["identity_relinked"],
+        "track_gap_penalty_min_s": 0.5,
+        "track_gap_penalty_full_s": 2.0,
+    }
+    assert track_gap_confidence_factor(0.2, policy, 0.5) == pytest.approx(1.0)
+    assert track_gap_confidence_factor(0.5, policy, 0.5) == pytest.approx(1.0)
+    # 0.61s brief rim occlusion gets a gentle deduction, not the full 0.5x cliff
+    mid = track_gap_confidence_factor(0.61, policy, 0.5)
+    assert 0.90 < mid < 0.99
+    assert track_gap_confidence_factor(1.25, policy, 0.5) == pytest.approx(0.75)
+    assert track_gap_confidence_factor(2.0, policy, 0.5) == pytest.approx(0.5)
+    assert track_gap_confidence_factor(3.5, policy, 0.5) == pytest.approx(0.5)
+
+
+def test_policy_defaults_full_s_when_omitted_and_rejects_invalid_full_s(tmp_path):
+    legacy = tmp_path / "legacy.yaml"
+    legacy.write_text(
+        yaml.safe_dump({"advisory_notes": ["identity_relinked"], "track_gap_penalty_min_s": 0.5})
+    )
+    loaded = load_review_policy(legacy)
+    assert loaded["track_gap_penalty_full_s"] > 0.5
+
+    bad = tmp_path / "bad.yaml"
+    bad.write_text(
+        yaml.safe_dump(
+            {
+                "advisory_notes": ["identity_relinked"],
+                "track_gap_penalty_min_s": 0.5,
+                "track_gap_penalty_full_s": 0.5,
+            }
+        )
+    )
+    with pytest.raises(ValueError):
+        load_review_policy(bad)
 
 
 def test_advisory_suffixes_and_prefixes():

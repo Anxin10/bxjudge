@@ -263,20 +263,59 @@ def _longest_run(frames: list[int]) -> int:
     return best
 
 
-def _max_consecutive_over(
-    points: list[tuple[float, float]],
+def _max_consecutive_active_over(
+    frames: list[int],
+    centers: dict[int, tuple[float, float]],
+    activity: dict[int, float],
     origin: tuple[float, float],
     limit: float,
+    still_px: float,
+    still_activity: float,
 ) -> int:
+    """Longest consecutive run past ``limit`` while the top is still actively moving or spinning.
+
+    A stopped top bumped across the floor by the still-spinning winner and then
+    lying motionless at its new resting spot does not count as resumed motion.
+    """
     best = run = 0
-    for p in points:
-        if math.dist(origin, p) > limit:
-            run += 1
-            if run > best:
-                best = run
+    for f in frames:
+        if math.dist(origin, centers[f]) > limit:
+            moving = math.dist(centers[f - 1], centers[f]) if f - 1 in centers else math.inf
+            a = activity.get(f, math.nan)
+            active_now = moving >= still_px or (math.isfinite(a) and a >= still_activity)
+            if active_now:
+                run += 1
+                if run > best:
+                    best = run
+            else:
+                run = 0
         else:
             run = 0
     return best
+
+
+def _has_continuous_approach(
+    cand_frame: int,
+    lookback: int,
+    observed: set[int],
+    track_start: int,
+) -> bool:
+    """Whether ``cand_frame`` was preceded by visible deceleration without occlusion.
+
+    Requires the track to exist across the full lookback window, zero missing
+    frames in the final deceleration tail (second half of lookback), and at
+    most a brief detector blink (<=2 frames, <=10% of lookback) earlier in the
+    window (such as a 1-2 frame bey-collision overlap).
+    """
+    window_start = cand_frame - lookback
+    if window_start < track_start:
+        return False
+    tail = max(1, lookback // 2)
+    if not all(g in observed for g in range(cand_frame - tail, cand_frame)):
+        return False
+    max_blink = min(2, lookback // 10)
+    missing = sum(1 for g in range(window_start, cand_frame - tail) if g not in observed)
+    return missing <= max_blink
 
 
 def stop_supported(t: Track, start: int, end: int, activity: dict[int, float],
@@ -397,8 +436,12 @@ def stop_frame(
         # candidate means the top was occluded (typically a hand reaching in);
         # whatever follows the gap cannot be attributed to the battle.
         observed = set(sorted_frames)
-        candidates = [(cand_frame, kind) for cand_frame, kind in candidates
-                      if all(g in observed for g in range(cand_frame - lookback, cand_frame))]
+        track_start = sorted_frames[0]
+        candidates = [
+            (cand_frame, kind)
+            for cand_frame, kind in candidates
+            if _has_continuous_approach(cand_frame, lookback, observed, track_start)
+        ]
 
     gate = tilt_gate(fusion) if fusion_enabled else None
     if gate is not None:
@@ -420,10 +463,22 @@ def stop_frame(
         for cand_frame, kind in candidates:
             idx = frame_indices[cand_frame]
             pt = centers[cand_frame]
-            active = [centers[sorted_frames[k]] for k in range(idx, max(idx + 1, len(sorted_frames) - 30))]
-            # Require sustained displacement past guard_disp so a brief post-finish hand
-            # sweep / detector glitch does not wipe out the true stop frame.
-            if _max_consecutive_over(active, pt, guard_disp) < guard_min_frames:
+            post_frames = sorted_frames[idx : max(idx + 1, len(sorted_frames) - 30)]
+            # Require sustained active motion past guard_disp so neither a brief
+            # post-finish hand sweep nor the winner bumping a dead loser across
+            # the floor wipes out the true stop frame.
+            if (
+                _max_consecutive_active_over(
+                    post_frames,
+                    centers,
+                    activity,
+                    pt,
+                    guard_disp,
+                    th.still_px,
+                    th.still_activity,
+                )
+                < guard_min_frames
+            ):
                 valid_candidates.append((cand_frame, kind))
         candidates = valid_candidates
 

@@ -81,6 +81,7 @@ from .launch_phase import (
     prepare_launch_tracks,
     battle_start_from_tracks,
     missing_geometry_start,
+    resolve_launch_frame,
     trim_rounds_to_release,
 )
 from .manifest import (
@@ -104,7 +105,7 @@ from .output import (
     write_trajectory,
 )
 from .rules import Rules, finish_points, is_not_a_round, load_rules
-from .segment import segment_rounds
+from .segment import filter_phantom_rounds, segment_rounds
 from .stadium_finder import zone_visibility
 from .stadium_locator import KeypointLocator, keypoint_snapshot, load_stadium_tools
 from .stadium_motion import RAW_MOTION_WORKERS, iter_stadium_displacement
@@ -118,7 +119,13 @@ from .timebase import (
 from .track import track_frames
 from .trajectory_video import load_video_policy
 from .identity_relink import load_relink_policy, relink_round
-from .review_policy import is_advisory, load_review_policy, longest_gap_frames
+from .review_policy import (
+    brief_track_gap_sides,
+    is_e13_waived_note,
+    load_review_policy,
+    longest_gap_frames,
+    track_gap_confidence_factor,
+)
 from .two_bey_integration import (
     appearance_descriptor,
     infer_opponent_side,
@@ -561,6 +568,19 @@ def judge_video(
         raw_by_id = {t.track_id: t for t in raw_tracks}
         bey_tracks = [t for t in raw_tracks if t.cls == "bey"]
         rounds = segment_rounds(bey_tracks, info.fps, th)
+        unfiltered_rounds = rounds
+        rounds = filter_phantom_rounds(
+            rounds,
+            bey_tracks,
+            info.fps,
+            in_battle=lambda d: zone_of(box_center(d.box), c) == "battle_area",
+            releases=phase.releases if phase is not None else None,
+        )
+        if geometry is not None and len(rounds) != len(unfiltered_rounds):
+            kept_set = set(rounds)
+            record["identity"]["filtered_phantom_rounds"] = [
+                list(span) for span in unfiltered_rounds if span not in kept_set
+            ]
         if phase is not None and identity_policy["release_clock_trim_enabled"]:
             # E1c: setup aiming before the first observed release is not battle.
             untrimmed = rounds
@@ -840,6 +860,7 @@ def judge_video(
                 for track_id, review in launch_mask_reviews.get(number, {}).items()
                 if review["status"] in {"disagrees", "candidate_without_box_release"}
             ]
+            both_in = None
             if geometry is not None:
                 geometry_start = start
                 if identity_policy["geometry_window_from_landing_enabled"]:
@@ -974,20 +995,34 @@ def judge_video(
                     ]
                 )
             )
+            relinked = (
+                review_policy is not None
+                and number in physical_rounds
+                and bool(physical_rounds[number].record.get("identity_relink"))
+            )
+            waived_gap_sides: set[str] = set()
             if review_policy is not None and finish.finish is not None:
-                # E13: undo the two blanket penalties where they do not apply.
-                relinked = number in physical_rounds and physical_rounds[number].record.get(
-                    "identity_relink")
+                capture_fps = timing.timeline.capture_fps if timing else info.fps
+                waived_gap_sides = brief_track_gap_sides(
+                    {side: (d.frame for d in t.dets) for side, t in battle_bey.items()},
+                    finish.frame,
+                    capture_fps,
+                    review_policy,
+                )
+                # E13: soften/waive the two blanket penalties where they do not apply.
                 if "id_swap_risk" in finish.reasons and relinked:
                     finish.confidence /= th.id_swap_confidence_factor
                 if any(r.startswith("track_evidence_gap@") for r in finish.reasons):
-                    capture_fps = timing.timeline.capture_fps if timing else info.fps
                     gap_s = max(
                         longest_gap_frames((d.frame for d in t.dets), finish.frame) / capture_fps
                         for t in battle_bey.values()
                     )
-                    if gap_s <= review_policy["track_gap_penalty_min_s"]:
-                        finish.confidence /= th.track_gap_confidence_factor
+                    factor = track_gap_confidence_factor(
+                        gap_s, review_policy, th.track_gap_confidence_factor
+                    )
+                    finish.confidence = (
+                        finish.confidence / th.track_gap_confidence_factor * factor
+                    )
                 finish.confidence = min(1.0, finish.confidence)
             # These explain observed evidence, while reversals remain review-required;
             # calibration_low_score is not among them: it always requires review (F-1).
@@ -1003,8 +1038,15 @@ def judge_video(
                         )
                     )
                     or note in ("X_stop_still", "B_stop_still")
-                    or (review_policy is not None
-                        and is_advisory(note, review_policy["advisory_notes"]))
+                    or (
+                        review_policy is not None
+                        and is_e13_waived_note(
+                            note,
+                            review_policy,
+                            relinked=relinked,
+                            waived_gap_sides=waived_gap_sides,
+                        )
+                    )
                 )
             ]
             unknown = (
@@ -1019,10 +1061,28 @@ def judge_video(
                 or bool(uncertainty)
             )
             winner = ("B" if finish.loser == "X" else "X") if finish.loser else None
+            launch_frame = start
+            if geometry is not None and identity_policy["release_clock_trim_enabled"]:
+                battle_fallback = both_in
+                if battle_fallback is None and number in physical_rounds:
+                    battle_fallback = battle_start_from_tracks(
+                        physical_rounds[number].tracks,
+                        lambda d: zone_of(box_center(d.box), c) == "battle_area",
+                        start,
+                        end,
+                    )
+                launch_frame = resolve_launch_frame(
+                    start,
+                    end,
+                    phase_releases=phase.releases if phase is not None else None,
+                    round_releases=releases_by_round.get(number),
+                    battle_start=battle_fallback,
+                    max_frame=finish.frame,
+                )
             r = RoundResult(
                 info.path.name,
                 number,
-                start / info.fps,
+                launch_frame / info.fps,
                 (finish.frame if finish.frame is not None else end) / info.fps,
                 launch,
                 finish.finish,

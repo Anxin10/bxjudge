@@ -253,9 +253,35 @@ def _is_merged_solo(
     )
 
 
-def build_pieces(record: dict, entities: list[int], appearances: dict, fps: float, policy: dict):
+def _teleport_breaks(dets: list[dict], fps: float, diagonal: float | None, gap_frames: int) -> set[int]:
+    """Frames where a tracked entity jumped farther than physically plausible."""
+    if diagonal is None or diagonal <= 0:
+        return set()
+    breaks: set[int] = set()
+    for prev, cur in zip(dets, dets[1:]):
+        dt = cur["frame"] - prev["frame"]
+        if not 0 < dt <= gap_frames:
+            continue
+        dt_s = dt / fps
+        dist_ratio = float(np.linalg.norm(_centre(cur["box"]) - _centre(prev["box"]))) / diagonal
+        same_native = cur.get("native_id") == prev.get("native_id")
+        max_ratio = (0.20 if same_native else 0.11) + 2.5 * dt_s
+        if dist_ratio > max_ratio:
+            breaks.add(cur["frame"])
+    return breaks
+
+
+def build_pieces(
+    record: dict,
+    entities: list[int],
+    appearances: dict,
+    fps: float,
+    policy: dict,
+    frame_size=None,
+):
     """Cut a round into pieces. Returns (pieces, profiles by entity)."""
     gap = max(1, round(policy["piece_gap_s"] * fps))
+    diagonal = math.hypot(*frame_size) if frame_size is not None else None
     unknown_since = {int(k): v for k, v in record.get("identity_unknown_since", {}).items()}
     intervals = {int(k): v for k, v in record.get("identity_unknown_intervals", {}).items()}
     reacquired = {}
@@ -306,6 +332,7 @@ def build_pieces(record: dict, entities: list[int], appearances: dict, fps: floa
         breaks |= reacquired.get(dets[0].get("entity_id"), set())
         breaks |= merge_breaks
         breaks |= solo_breaks
+        breaks |= _teleport_breaks(dets, fps, diagonal, gap)
         first_break = min(breaks) if breaks else None
         for chunk in _split(dets, breaks, gap):
             trusted = first_break is None or chunk[-1]["frame"] < first_break
@@ -582,7 +609,7 @@ def relink_round(physical, appearances: dict, fps: float, frame_size, policy: di
         return None
     for o in record["observations"]:
         o["_track_id"] = id_offset + o["entity_id"]
-    pieces, profiles = build_pieces(record, labels, appearances, fps, policy)
+    pieces, profiles = build_pieces(record, labels, appearances, fps, policy, frame_size)
     for o in record["observations"]:
         o.pop("_track_id", None)
     if not any(p.fixed is not None for p in pieces):

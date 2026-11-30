@@ -209,4 +209,16 @@ def test_judge_page_has_draggable_timeline_and_light_translucent_overlays():
     assert "rgba(110,224,90,.40)" in css
 
 
+def test_judge_page_separates_blocking_reasons_and_fixes_stop_labels():
+    judge_html = wt.render_judge_page()
+    assert 'id="reason-notes"' in judge_html and 'id="reason-notes-list"' in judge_html
+    judge_js = (wr.WEB / "judge_view.js").read_text(encoding="utf-8")
+    assert "停轉判定矛盾" not in judge_js
+    assert "慢速反轉停轉" in judge_js and "靜止停轉" in judge_js
+    assert "blocking_reasons" in judge_js and "info_reasons" in judge_js
+    assert "復活" in judge_js
+    css = (wr.WEB / "bx_theme.css").read_text(encoding="utf-8")
+    assert ".reason-notes" in css and ".checklist li.note" in css
+
+
 

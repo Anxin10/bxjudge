@@ -236,15 +236,28 @@ class StadiumFollower:
             np.linalg.norm(predicted - dst, axis=1)
             <= self.cfg["ransac_reprojection_px"]
         )
+        inlier_count = int(keep.sum())
+        inlier_frac = float(keep.mean())
         self.last_diagnostic.update(
             {
-                "final_inliers": int(keep.sum()),
-                "final_inlier_fraction": float(keep.mean()),
+                "final_inliers": inlier_count,
+                "final_inlier_fraction": inlier_frac,
             }
         )
-        if (
-            keep.sum() < self.cfg["min_inliers"]
-            or keep.mean() < self.cfg["min_inlier_fraction"]
+        min_inliers = self.cfg["min_inliers"]
+        min_frac = self.cfg["min_inlier_fraction"]
+        # When a collision nudges the stadium beneath stationary table/reflection
+        # features, stationary outlier matches can push the fraction slightly
+        # below min_inlier_fraction even with dozens of agreeing rim inliers.
+        # Allow a strong absolute consensus (>=4x min_inliers and >=2/3 of
+        # min_inlier_fraction) to proceed to the independent dense rim-edge and
+        # multi-quadrant verification gates below.
+        strong_consensus = (
+            inlier_count >= 4 * min_inliers
+            and inlier_frac >= (2.0 / 3.0) * min_frac
+        )
+        if inlier_count < min_inliers or (
+            inlier_frac < min_frac and not strong_consensus
         ):
             return self._reject("final_inliers_insufficient")
         aligned = cv2.warpAffine(

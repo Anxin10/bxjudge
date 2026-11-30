@@ -154,3 +154,44 @@ def test_motion_limit_uses_stadium_centre_in_an_off_centre_view():
     cfg = policy()
     cfg["max_shift_frac"] = float((actual_shift + image_shift) / 2)
     assert StadiumFollower(c, ref, cfg).align(frame) is None
+
+
+def test_nudged_stadium_with_stationary_background_matches_passes_with_strong_consensus():
+    """A heavy collision sliding the stadium beneath stationary room reflections/shadows
+    creates both stadium-rim inliers (>=4x min_inliers) and stationary outlier matches,
+    dropping inlier fraction below 0.60 even though dense rim edges align across quadrants.
+    """
+    from bxjudge.geometry import rim_mask
+
+    ref, c = stadium_scene(size=(640, 360))
+    moved, truth = stadium_scene(size=(640, 360), shift=(12, -5), rotation_deg=1.2)
+    mask = rim_mask(c, (640, 360), 0)
+    interior = cv2.erode(mask.astype(np.uint8) * 255, np.ones((15, 15), np.uint8)) > 0
+    q_tl = interior & (np.arange(360)[:, None] < 180) & (np.arange(640)[None, :] < 320)
+    ys, xs = np.where(q_tl)
+    rng = np.random.default_rng(7)
+    for k in rng.choice(len(ys), size=88, replace=False):
+        y, x = int(ys[k]), int(xs[k])
+        col = int(rng.choice([55, 225]))
+        pts = np.array([[x, y - 3], [x + 4, y + 2], [x - 3, y + 3]], np.int32)
+        for img in (ref, moved):
+            cv2.fillConvexPoly(img, pts, (col, col, col))
+
+    cfg = policy()
+    follower = StadiumFollower(c, ref, cfg)
+    result = follower.align(moved)
+    assert result is not None, follower.last_diagnostic
+    assert follower.last_diagnostic["final_inliers"] >= 4 * cfg["min_inliers"]
+    assert follower.last_diagnostic["final_inlier_fraction"] < cfg["min_inlier_fraction"]
+    assert (
+        mean_boundary_error(
+            warp_calibration(c, result, c.frame_size, c.name), truth, 640
+        )
+        < 2.0
+    )
+
+    # Without 4x absolute inlier consensus, a sub-threshold inlier fraction still rejects.
+    strict_count = {**cfg, "min_inliers": 50}
+    weak_follower = StadiumFollower(c, ref, strict_count)
+    assert weak_follower.align(moved) is None
+    assert weak_follower.last_diagnostic["reason"] == "final_inliers_insufficient"

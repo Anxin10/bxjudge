@@ -200,7 +200,7 @@ def render_judge_page() -> str:
   <div class="decision">
    <div class="panel out-card"><h3>Output · 判定</h3><div class="big" id="out-main">—</div><div id="out-sub" class="muted"></div>
     <div class="meter" id="meter"><i></i><b></b></div><div class="mono"><span id="conf">0.00</span> <span class="threshold" id="th-sign">≥</span> 門檻 <span id="th">—</span></div></div>
-   <div class="panel fb-card"><h3>Fallback · 人工覆核</h3><div class="state-text" id="fb-state">—</div><ul class="checklist" id="reasons"></ul></div>
+   <div class="panel fb-card"><h3>Fallback · 人工覆核</h3><div class="state-text" id="fb-state">—</div><ul class="checklist" id="reasons"></ul><details class="reason-notes" id="reason-notes" hidden><summary id="reason-notes-summary">過程紀錄與備註</summary><ul class="checklist notes-list" id="reason-notes-list"></ul></details></div>
   </div>
  </div>
 </section>

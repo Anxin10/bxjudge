@@ -71,6 +71,173 @@ def test_round_summary_judged_vs_review():
     assert review["finish_label"] == "未判定" and review["reasons"] == [
         "identity_unanchored"
     ]
+    assert review["blocking_reasons"] == ["identity_unanchored"]
+    assert review["info_reasons"] == []
+    assert review["info_count"] == 0
+
+
+def test_partition_reasons_separates_blocking_and_groups_anomalies():
+    reasons = [
+        "launch_timing_unknown@B",
+        "track_evidence_gap@X",
+        "track_evidence_gap@B",
+        "exit_returned@B",
+        "after_finish:pocket_entry_unconfirmed@B",
+        "after_finish:track_lost@B",
+        "id_swap_risk",
+        "X_stop_reversed",
+        "X_stop_still",
+        "shake_by_bey_impact@500",
+        "geometry_window_from_battle_start@449",
+        "two_bey_tracking_requires_review",
+        "identity_relinked",
+        "identity_relink_forced:7",
+        "video_anomaly:content_jump@441-442",
+        "video_anomaly:content_jump@500-501",
+        "video_anomaly:freeze@600-605",
+    ]
+    blocking, info = jv.partition_reasons(reasons)
+    assert blocking == [
+        "track_evidence_gap@X",
+        "track_evidence_gap@B",
+        "X_stop_reversed",
+    ]
+    by_code = {item["code"]: item for item in info}
+    assert by_code["exit_returned@B"]["category"] == "advisory"
+    assert by_code["id_swap_risk"]["category"] == "resolved"
+    assert by_code["after_finish:track_lost@B"]["category"] == "after_finish"
+    assert by_code["X_stop_still"]["category"] == "evidence"
+    assert by_code["shake_by_bey_impact@500"]["category"] == "evidence"
+    assert by_code["video_anomaly:content_jump"] == {
+        "code": "video_anomaly:content_jump",
+        "count": 2,
+        "category": "video_anomaly",
+        "first_span": "441-442",
+        "last_span": "500-501",
+    }
+    assert by_code["video_anomaly:freeze"] == {
+        "code": "video_anomaly:freeze",
+        "count": 1,
+        "category": "video_anomaly",
+        "first_span": "600-605",
+    }
+
+
+def test_partition_reasons_keeps_id_swap_risk_blocking_without_relink():
+    blocking, info = jv.partition_reasons(["id_swap_risk", "X_stop_reversed"])
+    assert blocking == ["id_swap_risk", "X_stop_reversed"]
+    assert info == []
+
+
+def test_build_view_stages_and_counts_use_blocking_reasons(tmp_path):
+    run_dir = tmp_path / "e13_run"
+    (run_dir / "trajectories").mkdir(parents=True)
+    rows = [
+        row(
+            round=2,
+            needs_review=True,
+            confidence=0.90,
+            review_reasons=[
+                "track_evidence_gap@X",
+                "exit_returned@B",
+                "id_swap_risk",
+                "X_stop_reversed",
+                "geometry_window_from_battle_start@449",
+                "identity_relinked",
+                "identity_relink_forced:7",
+                "after_finish:track_lost@B",
+                "video_anomaly:content_jump@441-442",
+                "video_anomaly:content_jump@442-443",
+            ],
+        )
+    ]
+    (run_dir / "rounds.json").write_text(json.dumps(rows))
+    view = jv.build_view(run_dir, 0.80)
+    r2 = view["rounds"]["v_r2"]
+    assert r2["blocking_reasons"] == ["track_evidence_gap@X", "X_stop_reversed"]
+    assert r2["info_count"] == 8
+    flagged_stages = {s["id"] for s in r2["stages"] if s["status"] == "flag"}
+    assert flagged_stages == {"track", "finish"}
+    assert all(s["id"] != "other" for s in r2["stages"])
+    assert view["index"]["rounds"][0]["reason_count"] == 2
+    assert view["index"]["rounds"][0]["info_count"] == 8
+    assert dict((c, n) for c, n, _ in view["index"]["top_reasons"]) == {
+        "track_evidence_gap": 1,
+        "X_stop_reversed": 1,
+    }
+
+
+def test_build_view_waives_brief_track_evidence_gaps_from_trajectory(tmp_path):
+    run_dir = tmp_path / "run"
+    traj_dir = run_dir / "trajectories"
+    traj_dir.mkdir(parents=True)
+    fps = 120.0
+    # X has a brief 20-frame (0.17s <= 0.50s) gap; B has a 74-frame (0.62s > 0.50s) gap.
+    lines = ["frame,t,side,track_id,cls,x,y,zone,score"]
+    for f in list(range(100, 150)) + list(range(171, 301)):
+        lines.append(f"{f},{f / fps:.6f},X,1,bey,400.0,300.0,battle_area,0.95")
+    for f in list(range(100, 150)) + list(range(225, 301)):
+        lines.append(f"{f},{f / fps:.6f},B,2,bey,500.0,320.0,battle_area,0.95")
+    (traj_dir / "v_r1.csv").write_text("\n".join(lines) + "\n")
+
+    rows = [
+        row(
+            round=1,
+            needs_review=True,
+            confidence=0.92,
+            t_launch=100 / fps,
+            t_end=290 / fps,
+            review_reasons=[
+                "track_evidence_gap@X",
+                "track_evidence_gap@B",
+                "X_stop_reversed",
+            ],
+        )
+    ]
+    (run_dir / "rounds.json").write_text(json.dumps(rows))
+    view = jv.build_view(run_dir, 0.80)
+    r1 = view["rounds"]["v_r1"]
+    assert r1["blocking_reasons"] == ["track_evidence_gap@B", "X_stop_reversed"]
+    by_code = {item["code"]: item for item in r1["info_reasons"]}
+    assert by_code["track_evidence_gap@X"]["category"] == "advisory"
+    assert by_code["track_evidence_gap@X"]["gap_s"] == pytest.approx(20 / fps, abs=0.02)
+    assert view["index"]["rounds"][0]["reason_count"] == 2
+    assert view["index"]["rounds"][0]["info_count"] == 1
+    flagged_stages = {s["id"] for s in r1["stages"] if s["status"] == "flag"}
+    assert flagged_stages == {"track", "finish"}
+
+
+def test_resolve_view_launch_frame_uses_round_release_then_battle_start():
+    geom = {
+        "phase": {"releases": {"1": 449}},
+        "launch_timing": {
+            "round_releases": {
+                "1": {"74": {"frame": 420, "confirmed_at_frame": 421}},
+                "2": {},
+            }
+        },
+    }
+    # Round 1: t_launch was 0 (untrimmed), round_releases has f420 -> align to 420
+    assert jv.resolve_view_launch_frame(
+        row(round=1, t_launch=0.0, t_end=21.5, review_reasons=["geometry_window_from_battle_start@432"]),
+        geom,
+        base_frame=0,
+        end_frame=2580,
+    ) == (420, "release")
+    # Round 2: no release in [0, 300], falls back to battle_start@150
+    assert jv.resolve_view_launch_frame(
+        row(round=2, t_launch=0.0, t_end=2.5, review_reasons=["geometry_window_from_battle_start@150"]),
+        geom,
+        base_frame=0,
+        end_frame=300,
+    ) == (150, "battle_start")
+    # Round 3: short round [97, 98] must NOT borrow phase.releases=449 from another round
+    assert jv.resolve_view_launch_frame(
+        row(round=3, t_launch=0.81, t_end=0.82, review_reasons=[]),
+        geom,
+        base_frame=97,
+        end_frame=98,
+    ) == (97, "round_start")
 
 
 def write_csv(path, rows):

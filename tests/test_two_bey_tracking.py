@@ -260,6 +260,81 @@ def test_circular_prediction_falls_back_cleanly_on_collinear_motion():
     assert t.entity_count == 1
 
 
+def test_stale_abandoned_native_id_can_be_reused_by_other_top_without_corrupting_anchors():
+    # Mirrors 20261119_235318 f934 -> f1006: entity 2 briefly touches native 30,
+    # moves away onto native 34 for >0.15s, then ByteTrack resurrects native 30 on
+    # entity 1 passing through those same pixels. Entity 1 must adopt native 30 while
+    # native_anchor_owner remains frozen to entity 2.
+    policy = load_policy(Path("config/two_bey_tracking.yaml"))
+    t = TwoBeyTracker((1280, 720), 120.0, policy)
+    # Seed both entities: entity 1 at (200, 300), entity 2 at (900, 400)
+    t.update(0, [_det_at(1, 200, 300, 90, (1, 0)), _det_at(30, 900, 400, 90, (0, 1))])
+    assert t.native_owners[30] == 2
+    assert t.native_anchor_owner[30] == 2
+    # Entity 2 switches to native 34 and moves left; entity 1 orbits right toward (900, 400)
+    for f in range(1, 35):
+        e1_x = 200.0 + (700.0 * f / 34.0)
+        e2_x = 900.0 - (400.0 * f / 34.0)
+        t.update(
+            f,
+            [
+                _det_at(33, e1_x, 300.0 + 100.0 * f / 34.0, 90, (1, 0)),
+                _det_at(34, e2_x, 400.0, 90, (0, 1)),
+            ],
+        )
+    # At f=35 (>0.25s with native 30 completely absent from detections), native 33 ends
+    # and ByteTrack resurrects native 30 right at entity 1's position (905, 400).
+    res = t.update(
+        35,
+        [_det_at(30, 905, 400, 90, (1, 0)), _det_at(34, 495, 400, 90, (0, 1))],
+    )
+    by_eid = {o["entity_id"]: o["native_id"] for o in res["observed"]}
+    assert by_eid == {1: 30, 2: 34}
+    assert t.native_anchor_owner[30] == 2
+
+
+def test_continuously_detected_native_id_keeps_owner_even_while_unassigned():
+    # Mirrors 20261119_235318 f567..f594: entity 1 owns native 5, briefly chases a
+    # stray box (native 12) for >0.25s while native 5 stays detected every frame.
+    # Entity 2 must NOT steal native 5 because native 5 never vanished from ByteTrack.
+    policy = load_policy(Path("config/two_bey_tracking.yaml"))
+    t = TwoBeyTracker((1280, 720), 120.0, policy)
+    t.update(0, [_det_at(5, 650, 400, 90, (1, 0)), _det_at(3, 300, 400, 90, (0, 1))])
+    owner_of_5 = t.native_owners[5]
+    other_eid = 3 - owner_of_5
+    for f in range(1, 40):
+        t.update(
+            f,
+            [
+                _det_at(12, 660 + f, 360 - f * 3, 90, (1, 0)),
+                _det_at(3, 300 + f * 5, 400, 90, (0, 1)),
+                _det_at(5, 650 - f * 2, 420 + f * 2, 90, (0.5, 0.5)),
+            ],
+        )
+    assert t.native_owners[5] == owner_of_5
+    # Other entity disappears from native 3; it still cannot steal continuously-alive native 5
+    res = t.update(40, [_det_at(5, 570, 500, 90, (0.5, 0.5))])
+    assert all(o["entity_id"] != other_eid for o in res["observed"])
+
+
+def test_one_frame_blink_does_not_teleport_entity_onto_far_other_top():
+    # Mirrors 20261119_235318 f1025 -> f1026: entity 1 is out of gate, entity 2 at
+    # (535, 458) blinks out for 1 frame while another top appears 210px away at
+    # (655, 286) under a different native_id. Entity 2 must NOT teleport 210px in 1 frame.
+    policy = load_policy(Path("config/two_bey_tracking.yaml"))
+    t = TwoBeyTracker((1280, 720), 120.0, policy)
+    t.update(0, [_det_at(33, 60, 60, 90, (1, 0)), _det_at(34, 520, 470, 90, (0, 1))])
+    t.update(1, [_det_at(34, 528, 464, 90, (0, 1))])
+    t.update(2, [_det_at(34, 535, 458, 90, (0, 1))])
+    # f=3: native 34 blinks out; only far box (655, 286) with different native_id 99 appears
+    res = t.update(3, [_det_at(99, 655, 286, 90, (0.3, 0.7))])
+    e2 = [o for o in res["observed"] if o["entity_id"] == 2]
+    assert e2 == []
+    # f=4: native 34 returns right near (540, 450) and stays entity 2
+    res4 = t.update(4, [_det_at(34, 540, 450, 90, (0, 1))])
+    assert [(o["entity_id"], o["native_id"]) for o in res4["observed"]] == [(2, 34)]
+
+
 def test_rim_velocity_clamp_constrains_outward_prediction_to_arena_circle():
     policy = load_policy(Path("config/two_bey_tracking.yaml"))
     t = TwoBeyTracker((300, 300), 30, policy, arena_circle=(150.0, 150.0, 80.0))

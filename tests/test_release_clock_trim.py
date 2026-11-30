@@ -3,7 +3,7 @@
 import pytest
 
 from bxjudge.identity import load_identity_policy
-from bxjudge.launch_phase import trim_rounds_to_release
+from bxjudge.launch_phase import resolve_launch_frame, trim_rounds_to_release
 
 
 def test_e1c_disabled_by_default():
@@ -49,3 +49,62 @@ def test_each_round_uses_only_its_own_releases():
 def test_trim_keeps_round_non_empty():
     with pytest.raises(ValueError):
         trim_rounds_to_release([(100, 3000)], {1: 900}, -1)
+
+
+def test_resolve_launch_frame_prefers_release_then_battle_start_then_start():
+    # Earliest observed release across strict phase_releases and two-bey round_releases
+    assert (
+        resolve_launch_frame(
+            0,
+            2500,
+            phase_releases={1: 449},
+            round_releases={74: {"frame": 445}},
+            battle_start=460,
+        )
+        == 445
+    )
+    # Falls back to two-bey round_releases when strict phase_releases missed (221935 R1)
+    assert (
+        resolve_launch_frame(
+            0,
+            2500,
+            phase_releases={},
+            round_releases={74: {"frame": 420}},
+            battle_start=432,
+        )
+        == 420
+    )
+    # Falls back to battle_start when neither release source observed release
+    assert (
+        resolve_launch_frame(
+            0,
+            2500,
+            phase_releases={},
+            round_releases={},
+            battle_start=432,
+        )
+        == 432
+    )
+    # Ignores releases outside [start, end] and falls back to start when nothing fits
+    assert (
+        resolve_launch_frame(
+            97,
+            98,
+            phase_releases={1: 449},
+            round_releases={},
+            battle_start=None,
+        )
+        == 97
+    )
+    # Never places launch after the finish frame (max_frame)
+    assert (
+        resolve_launch_frame(
+            0,
+            2500,
+            phase_releases={},
+            round_releases={},
+            battle_start=600,
+            max_frame=500,
+        )
+        == 0
+    )

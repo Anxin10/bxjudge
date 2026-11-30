@@ -764,6 +764,63 @@ def test_stop_frame_fusion_terminal_motion_guard_ignores_brief_hand_sweep(th):
                       laplacian=laplacian, fusion=fusion) == (101, 'still')
 
 
+def test_stop_frame_fusion_terminal_motion_guard_keeps_stop_when_bumped_dead(th):
+    # Loser stops at f=100, sits still until f=139, is bumped +70px by the
+    # still-spinning winner during f=140..142, and then lies completely dead
+    # (mv < still_px, activity < still_activity) at the new resting spot for
+    # 45 frames (f=143..187). Must keep the true stop at f=101.
+    centers = {f: (100.0 + f * 5.0, 200.0) for f in range(100)}
+    centers.update({f: (600.0, 200.0) for f in range(100, 140)})
+    centers[140] = (625.0, 200.0)
+    centers[141] = (650.0, 200.0)
+    centers[142] = (670.0, 200.0)
+    centers.update({f: (670.0, 200.0) for f in range(143, 220)})
+    track = make_track(1, 'bey', centers)
+
+    activity = {f: 10.0 for f in range(100)}
+    activity.update({f: 1.5 for f in range(100, 140)})
+    activity.update({f: 25.0 for f in (140, 141, 142)})
+    activity.update({f: 1.5 for f in range(143, 220)})
+    rate = {f: 0.0 for f in range(220)}
+    laplacian = {f: 150.0 for f in range(220)}
+    fusion = {
+        "enabled": True,
+        "still_frames": 12,
+        "still_moving_px": 3.8,
+        "still_max_rot_rate_deg": 0.3,
+        "still_min_laplacian_var": 80.0,
+        "terminal_motion_guard_px": 45.0,
+        "terminal_motion_guard_min_frames": 12,
+    }
+    assert stop_frame(track, activity, rate, 'right', th,
+                      laplacian=laplacian, fusion=fusion) == (101, 'still')
+
+
+def test_stop_frame_fusion_terminal_motion_guard_rejects_active_spinning_after_move(th):
+    # Top pauses briefly at f=100..115, then moves +70px and keeps actively
+    # spinning in place (low center displacement, high spin activity) for 30 frames.
+    centers = {f: (100.0 + f * 5.0, 200.0) for f in range(100)}
+    centers.update({f: (600.0, 200.0) for f in range(100, 118)})
+    centers.update({f: (670.0, 200.0) for f in range(118, 220)})
+    track = make_track(1, 'bey', centers)
+
+    activity = {f: 12.0 for f in range(220)}
+    activity.update({f: 1.5 for f in range(100, 118)})
+    rate = {f: (0.0 if 100 <= f < 118 else 5.0) for f in range(220)}
+    laplacian = {f: 150.0 for f in range(220)}
+    fusion = {
+        "enabled": True,
+        "still_frames": 12,
+        "still_moving_px": 3.8,
+        "still_max_rot_rate_deg": 0.3,
+        "still_min_laplacian_var": 80.0,
+        "terminal_motion_guard_px": 45.0,
+        "terminal_motion_guard_min_frames": 12,
+    }
+    assert stop_frame(track, activity, rate, 'right', th,
+                      laplacian=laplacian, fusion=fusion) == (None, None)
+
+
 def test_stop_frame_fusion_terminal_motion_guard_validates_min_frames(th):
     centers = {f: (500.0, 200.0) for f in range(100)}
     track = make_track(1, 'bey', centers)

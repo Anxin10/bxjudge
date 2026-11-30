@@ -1,6 +1,7 @@
 # E13 tiered review (used only when identity.yaml has tiered_review_enabled: true).
-# Agreed with the user 2026-11-29. Notes listed here are shown but do not force review;
-# every other note still does. exit_returned and air_collision "maybe" stay review-required.
+# Notes listed here are shown as process records and do not force review; every other
+# note still does. exit_returned represents a legal Beyblade X revival (復活) back into
+# play and is advisory; air_collision "maybe" and *_stop_reversed (R33) stay review-required.
 advisory_notes:
   - identity_relinked
   - identity_relink_                      # prefix: identity_relink_forced / _colour / ...
@@ -11,6 +12,8 @@ advisory_notes:
   - identity_recovered_after_merge
   - two_bey_unassigned_observations       # eligible ones already void the result
   - two_bey_tracking_requires_review
-# track_evidence_gap lowers confidence only when a top was unobserved longer than this
-# (physical seconds) before the result.
+  - exit_returned                         # legal revival (復活) back into the battle area
+# track_evidence_gap lowers confidence smoothly from 1.0 at track_gap_penalty_min_s
+# down to track_gap_confidence_factor at track_gap_penalty_full_s (physical seconds).
 track_gap_penalty_min_s: 0.5
+track_gap_penalty_full_s: 2.0

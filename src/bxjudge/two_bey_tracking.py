@@ -276,6 +276,7 @@ class TwoBeyTracker:
         self.previous = -1
         self.diagonal = math.hypot(*frame_size)
         self.native_owners = {}
+        self.native_det_seen = {}
         # First owner of each native ID: player anchors are keyed by native IDs
         # seen before any merge, so a later re-anchor must not move them.
         self.native_anchor_owner = {}
@@ -498,6 +499,31 @@ class TwoBeyTracker:
         if len(shapes) > 1:
             raise ValueError("appearance dimensions changed")
         prepared.sort(key=lambda item: (-item[0]["score"], item[0]["native_id"]))
+        # Release a spatial native_id lock only when the native_id ITSELF vanished
+        # from ByteTrack detections for > 0.25s while its old owner moved on to a
+        # different native_id (ByteTrack track_buffer resurrection onto the other top).
+        # A continuously detected native_id never loses its owner; native_anchor_owner
+        # stays permanently frozen.
+        if self.native_owners and self.slots:
+            stale_s = max(0.25, self.policy["merge_observation_max_gap_s"])
+            slot_by_id = {s["entity_id"]: s for s in self.slots}
+            for d, _ in prepared:
+                nid = d["native_id"]
+                owner_eid = self.native_owners.get(nid)
+                if owner_eid is None:
+                    continue
+                owner_slot = slot_by_id.get(owner_eid)
+                last_det = self.native_det_seen.get(nid)
+                if (
+                    owner_slot is not None
+                    and last_det is not None
+                    and owner_slot["native_id"] != nid
+                    and owner_slot["last_observed_frame"] > last_det
+                    and (frame - last_det) / self.fps > stale_s
+                ):
+                    del self.native_owners[nid]
+        for d, _ in prepared:
+            self.native_det_seen[d["native_id"]] = frame
         border = self.policy["min_frame_border_px"]
         valid = []
         rejected = []
@@ -732,8 +758,18 @@ class TwoBeyTracker:
                                 a, s["appearance"], cv2.HISTCMP_BHATTACHARYYA
                             )
                         )
+                    dt_s = max(1, frame - s["last_observed_frame"]) / self.fps
+                    same_owner = (
+                        d["native_id"] == s["native_id"]
+                        or self.native_owners.get(d["native_id"]) == s["entity_id"]
+                    )
+                    step_gate = (
+                        self.policy["position_gate_ratio"]
+                        if same_owner
+                        else min(self.policy["position_gate_ratio"], 0.11 + 3.0 * dt_s)
+                    )
                     if (
-                        distance > self.policy["position_gate_ratio"]
+                        distance > step_gate
                         or appearance > self.policy["appearance_gate"]
                         or (
                             d["native_id"] in self.native_owners

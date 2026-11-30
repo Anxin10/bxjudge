@@ -92,6 +92,11 @@ body.bx{margin:0;min-height:100vh;
 .checklist li.flag::before{content:"!";font-weight:800;color:var(--orange)}
 .checklist li.idle{color:var(--dim)}
 .checklist li.idle::before{content:"·";color:var(--dim)}
+.checklist li.note{color:var(--muted);font-size:13px}
+.checklist li.note::before{content:"·";color:var(--dim)}
+.reason-notes{margin-top:12px!important;padding:8px 10px!important}
+.reason-notes>summary{font-size:13px;font-weight:700;color:var(--muted)}
+.notes-list{margin-top:8px;gap:5px}
 
 /* Live block */
 .live-grid{display:grid;gap:14px;grid-template-columns:minmax(0,1.75fr) minmax(220px,.75fr) minmax(250px,.85fr);align-items:start}

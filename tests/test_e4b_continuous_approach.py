@@ -54,6 +54,21 @@ def test_guard_keeps_stop_with_continuous_approach(th):
                 continuous_approach_frames=30) == (101, "still")
 
 
+def test_guard_tolerates_brief_early_collision_blink_with_clean_tail(th):
+    # A 2-frame detector blink 24 frames before stop, followed by 23 clean frames
+    # of visible deceleration right up to f=101, is a collision blink not a hand.
+    args = _still_after([76, 77])
+    assert _run(th, *args, continuous_approach_guard_enabled=True,
+                continuous_approach_frames=30) == (101, "still")
+
+
+def test_guard_rejects_blink_immediately_before_stop(th):
+    # Even a 2-frame blink inside the final deceleration tail is rejected.
+    args = _still_after([98, 99])
+    assert _run(th, *args, continuous_approach_guard_enabled=True,
+                continuous_approach_frames=30) == (None, None)
+
+
 def test_guard_rejects_stop_too_soon_after_track_start(th):
     args = _still_after(range(0, 80))
     assert _run(th, *args, continuous_approach_guard_enabled=True,

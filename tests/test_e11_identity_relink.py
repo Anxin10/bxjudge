@@ -309,6 +309,67 @@ def test_old_relink_config_without_local_keys_still_loads(tmp_path):
     assert loaded["local_size_max_dist_ratio"] > 0
 
 
+def test_relink_splits_unflagged_single_frame_teleport_swap(policy):
+    # Mirrors 20261119_235318 f1025 -> f1026 at 120fps: entity 1 (RED) is lost for 20
+    # frames (no unknown_since recorded on entity 0!), then entity 0 (BLUE) teleports
+    # 210px in 1 frame onto RED under a new native_id while BLUE continues as entity 1
+    # 3 frames later. E11 must NOT mark entity 0 launch_trusted across the teleport.
+    fps120 = 120.0
+    o = [obs(f, 530, 460, 0, 34) for f in range(30)]  # BLUE (entity 0) in center
+    o += [obs(f, 900, 400, 1, 33) for f in range(10)]  # RED (entity 1) on right
+    # f=30: entity 0 teleports 210px onto RED at (655, 286) under native 30 (no break logged!)
+    o += [obs(f, 655 - (f - 30) * 5, 286, 0, 30) for f in range(30, 60)]
+    # f=33: entity 1 picks up BLUE at (535, 455) under native 35
+    o += [obs(f, 535, 455 - (f - 33) * 2, 1, 35) for f in range(33, 60)]
+    app = {}
+    for x in o:
+        key = (x["frame"], tuple(x["box"]))
+        cy = (x["box"][1] + x["box"][3]) / 2
+        # Upper track (y < 360) is RED (launched as entity 1), lower track is BLUE (entity 0)
+        if x["frame"] < 30:
+            app[key] = np.array(BLUE if x["entity_id"] == 0 else RED)
+        else:
+            app[key] = np.array(RED if cy < 360 else BLUE)
+    physical = make_round(o, unknown_since={1: 33})  # Note: entity 0 has NO unknown_since!
+    summary = relink_round(physical, app, fps120, SIZE, policy)
+    assert summary is not None
+    # After f=30, BLUE (lower, y~420) must be back on OFFSET (entity 0),
+    # and RED (upper, y=286) must be back on OFFSET+1 (entity 1)!
+    assert track_of(physical, 50, 535) == OFFSET
+    assert track_of(physical, 50, 555) == OFFSET + 1
+
+
+def test_relink_never_drops_tracked_piece_after_large_recovery_jump(policy):
+    # Mirrors 20261119_235318 f593 -> f594: entity 0 (RED) briefly chased a stray hand
+    # (GREEN) to y=50, then jumped 535px back onto the real RED top at y=600 while
+    # entity 1 (BLUE) ran continuously. Motion (4.0) + local colour against the stray
+    # hand (~1.8) + noisy launch colour (~0.8) exceeds 6.0; E11 must still keep the
+    # tracked piece on entity 0 rather than dropping it.
+    fps120 = 120.0
+    o = [obs(f, 800, 200, 0, 5) for f in range(20)]          # RED launch
+    o += [obs(f, 300, 300, 1, 3) for f in range(100)]        # BLUE continuous
+    o += [obs(f, 800, 50, 0, 14) for f in range(25, 35)]     # stray hand (GREEN)
+    o += [obs(f, 350, 620, 0, 5) for f in range(35, 100)]    # real RED returns (535px jump!)
+    app = {}
+    for x in o:
+        key = (x["frame"], tuple(x["box"]))
+        if x["entity_id"] == 1:
+            app[key] = np.array(BLUE)
+        elif 25 <= x["frame"] < 35:
+            app[key] = np.array(GREEN)
+        elif x["frame"] < 20:
+            app[key] = np.array(RED)
+        else:
+            # Slightly shifted lighting on arena floor (still clearly RED vs BLUE,
+            # but non-zero Bhattacharyya distance to launch profile + huge distance to GREEN)
+            app[key] = np.array([0.45, 0.35, 0.05, 0.15])
+    physical = make_round(o, unknown_since={0: 25})
+    summary = relink_round(physical, app, fps120, SIZE, policy)
+    assert summary is not None
+    assert track_of(physical, 70, 350) == OFFSET
+    assert track_of(physical, 70, 300) == OFFSET + 1
+
+
 def test_local_pre_collision_appearance_resolves_swap_when_launch_profile_drifted(policy):
     # Launch frames (0..19) were noisy/drifted (both look GREY under launchers, so launch
     # colour_trust == 0). Once on the dark arena floor (frames 20..59) entity 0 is clearly
