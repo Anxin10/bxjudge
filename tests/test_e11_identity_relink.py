@@ -265,3 +265,168 @@ def test_tracker_slide_through_merged_box_inside_merge_episode_is_split(policy):
     assert track_of(physical, 62, 360) == OFFSET + 1
     assert track_of(physical, 85, 300) == OFFSET
     assert track_of(physical, 85, 360) == OFFSET + 1
+
+
+def test_merged_solo_box_does_not_hijack_post_split_trajectory(policy):
+    # Exact head-on collision bounce geometry (as on 20261114_222025 f1274..1295):
+    # entity 0 (upper) moves DOWN toward the collision; entity 1 (lower) moves UP;
+    # during f=30..37 only one merged box exists (drifting from the impact point
+    # down-left onto entity 1's rebound). At f=38 they separate: entity 0 rebounds
+    # upper-right (near its pre-merge y), entity 1 rebounds lower-left. A merged
+    # solo box must NOT overwrite entity 0's motion anchor and lock a swap.
+    o = [obs(f, 500, 180 + 4 * f, 0, 1) for f in range(30)]      # ends at y=296, vy=+4
+    o += [obs(f, 500, 420 - 2 * f, 1, 2) for f in range(30)]     # ends at y=362, vy=-2
+    # Merged solo box starts at y=304 (right on entity 0's downward path), drifts to y=339
+    o += [obs(f, 500 - 2 * (f - 30), 304 + 5 * (f - 30), 1, 2) for f in range(30, 38)]
+    # Post-split: entity 0 rebounds upper-right (520, 290); entity 1 rebounds lower-left (480, 345)
+    o += [obs(f, 520 + (f - 38), 290, 0, 3) for f in range(38, 60)]
+    o += [obs(f, 480 - (f - 38), 345, 1, 4) for f in range(38, 60)]
+    app = colours(o, lambda x: GREY)
+    physical = make_round(o, unknown_since={0: 30, 1: 30})
+    physical.record["identity_merge_episodes"] = [
+        {"merge_frame": 30, "split_frame": 38, "decision": "unknown"},
+    ]
+    relink_round(physical, app, FPS, SIZE, policy)
+    assert track_of(physical, 45, 527) == OFFSET
+    assert track_of(physical, 45, 473) == OFFSET + 1
+
+
+def test_old_relink_config_without_local_keys_still_loads(tmp_path):
+    cfg = yaml.safe_load((ROOT / "config/identity_relink.yaml").read_text())
+    for k in (
+        "local_colour_weight",
+        "local_size_weight",
+        "local_size_max_gap_s",
+        "local_size_max_dist_ratio",
+    ):
+        cfg.pop(k, None)
+    path = tmp_path / "relink.yaml"
+    path.write_text(yaml.safe_dump(cfg))
+    loaded = load_relink_policy(path)
+    assert loaded["local_colour_weight"] > 0
+    assert loaded["local_size_weight"] > 0
+    assert loaded["local_size_max_gap_s"] > 0
+    assert loaded["local_size_max_dist_ratio"] > 0
+
+
+def test_local_pre_collision_appearance_resolves_swap_when_launch_profile_drifted(policy):
+    # Launch frames (0..19) were noisy/drifted (both look GREY under launchers, so launch
+    # colour_trust == 0). Once on the dark arena floor (frames 20..59) entity 0 is clearly
+    # RED and entity 1 is clearly BLUE. After a head-on collision at frames 60..63 where
+    # straight-line coasting strongly favours crossing/swapping, local pre-collision
+    # appearance must undo the swap.
+    o = [obs(f, 261 + 4 * f, 300, 0, 1) for f in range(60)]   # ends at x=497, vx=+4 -> pred 509
+    o += [obs(f, 739 - 4 * f, 300, 1, 2) for f in range(60)]  # ends at x=503, vx=-4 -> pred 491
+    # Post-collision (64..90): RED rebounds left to x=485 (tracker swapped to entity 1),
+    # BLUE rebounds right to x=515 (tracker swapped to entity 0). Straight-line motion
+    # favours entity 0 -> 515 (dist 6) and entity 1 -> 485 (dist 6) — a swap!
+    o += [obs(f, 515 + 2 * (f - 64), 300, 0, 3) for f in range(64, 90)]
+    o += [obs(f, 485 - 2 * (f - 64), 300, 1, 4) for f in range(64, 90)]
+    app = {}
+    for x in o:
+        key = (x["frame"], tuple(x["box"]))
+        if x["frame"] < 20:
+            app[key] = np.array(GREY)
+        elif x["frame"] < 60:
+            app[key] = np.array(RED if x["entity_id"] == 0 else BLUE)
+        else:
+            # Post-collision: left (centre < 500) is RED, right (centre > 500) is BLUE.
+            app[key] = np.array(RED if (x["box"][0] + x["box"][2]) / 2 < 500 else BLUE)
+    physical = make_round(o, unknown_since={0: 20, 1: 20})
+    physical.record["identity_merge_episodes"] = [
+        {"merge_frame": 60, "split_frame": 64, "decision": "unknown"},
+    ]
+    summary = relink_round(physical, app, FPS, SIZE, policy)
+    assert summary["colour_trust"] == 0.0
+    assert track_of(physical, 74, 465) == OFFSET       # RED stays OFFSET
+    assert track_of(physical, 74, 535) == OFFSET + 1   # BLUE stays OFFSET + 1
+
+
+def _sized_obs(frame, x, y, w, h, entity, native):
+    return {
+        "frame": frame,
+        "box": [float(x - w / 2), float(y - h / 2), float(x + w / 2), float(y + h / 2)],
+        "score": 0.9,
+        "entity_id": entity,
+        "native_id": native,
+        "identity_valid": True,
+    }
+
+
+def test_local_box_size_continuity_resolves_collision_between_similar_colour_tops(policy):
+    # Identical colour (GREY) tops with distinct physical box scales (narrow 80x80 vs
+    # wide 150x105) collide head-on at x=500 and rebound apart; straight-line motion
+    # favours crossing (swap), while local pre-collision scale matches the bounce.
+    o = [_sized_obs(f, 380 + 4 * f, 300, 80, 80, 0, 1) for f in range(30)]
+    o += [_sized_obs(f, 620 - 4 * f, 300, 150, 105, 1, 2) for f in range(30)]
+    # Post-collision (34..60): narrow rebounds left (490 -> 334), wide rebounds right
+    # (510 -> 666), tracker swapped labels. Motion coast predicts entity 0 right (>500)
+    # and entity 1 left (<500).
+    o += [_sized_obs(f, 510 + 6 * (f - 34), 300, 150, 105, 0, 3) for f in range(34, 60)]
+    o += [_sized_obs(f, 490 - 6 * (f - 34), 300, 80, 80, 1, 4) for f in range(34, 60)]
+    app = colours(o, lambda x: GREY)
+    # Without local_size, motion alone causes a swap.
+    no_size = make_round([dict(x) for x in o], unknown_since={0: 30, 1: 30})
+    no_size.record["identity_merge_episodes"] = [
+        {"merge_frame": 30, "split_frame": 34, "decision": "unknown"},
+    ]
+    relink_round(no_size, app, FPS, SIZE, {**policy, "local_size_weight": 0.0})
+    assert track_of(no_size, 44, 430) == OFFSET + 1
+
+    # With local_size enabled, narrow top stays OFFSET and wide top stays OFFSET + 1.
+    physical = make_round(o, unknown_since={0: 30, 1: 30})
+    physical.record["identity_merge_episodes"] = [
+        {"merge_frame": 30, "split_frame": 34, "decision": "unknown"},
+    ]
+    relink_round(physical, app, FPS, SIZE, policy)
+    assert track_of(physical, 44, 430) == OFFSET       # narrow top stays OFFSET
+    assert track_of(physical, 44, 570) == OFFSET + 1   # wide top stays OFFSET + 1
+
+
+def test_overlapping_split_frames_do_not_corrupt_local_pre_collision_template(policy):
+    # Launch (0..14) is GREY; arena pre-collision (15..39) is clean RED (80x80) vs BLUE (140x100).
+    # Frames 40..44 inside merge episode have TWO overlapping boxes with contaminated GREY
+    # appearance and identical 120x120 boxes whose positions favour a swap. Frames 45..70
+    # separate cleanly with swapped tracker labels. The overlapping piece must NOT overwrite
+    # clean_history, so frames 45..70 still compare against the clean f=15..39 templates.
+    o = [_sized_obs(f, 340 + 4 * f, 300, 80, 80, 0, 1) for f in range(40)]
+    o += [_sized_obs(f, 660 - 4 * f, 300, 140, 100, 1, 2) for f in range(40)]
+    # Overlapping frames 40..44: boxes overlap (120x120 centred at 505 and 495) and lean
+    # toward the swapped post-split exits so motion favours the swap.
+    o += [_sized_obs(f, 505, 300, 120, 120, 0, 1) for f in range(40, 45)]
+    o += [_sized_obs(f, 495, 300, 120, 120, 1, 2) for f in range(40, 45)]
+    # Clean post-split 45..70: RED rebounds left (460), BLUE rebounds right (540), tracker swapped.
+    o += [_sized_obs(f, 540 + 2 * (f - 45), 300, 140, 100, 0, 3) for f in range(45, 70)]
+    o += [_sized_obs(f, 460 - 2 * (f - 45), 300, 80, 80, 1, 4) for f in range(45, 70)]
+    app = {}
+    for x in o:
+        key = (x["frame"], tuple(x["box"]))
+        if x["frame"] < 15 or 40 <= x["frame"] < 45:
+            app[key] = np.array(GREY)
+        elif x["frame"] < 40:
+            app[key] = np.array(RED if x["entity_id"] == 0 else BLUE)
+        else:
+            app[key] = np.array(RED if (x["box"][0] + x["box"][2]) / 2 < 500 else BLUE)
+    physical = make_round(o, unknown_since={0: 15, 1: 15})
+    physical.record["identity_merge_episodes"] = [
+        {"merge_frame": 40, "split_frame": 45, "decision": "unknown"},
+    ]
+    relink_round(physical, app, FPS, SIZE, policy)
+    assert track_of(physical, 55, 440) == OFFSET       # RED stays OFFSET
+    assert track_of(physical, 55, 560) == OFFSET + 1   # BLUE stays OFFSET + 1
+
+
+def test_local_box_size_disabled_across_long_gap(policy):
+    # Across a 2 s gap (> local_size_max_gap_s), perspective scale changes must NOT
+    # override clear trajectory continuity for same-colour tops.
+    o = [_sized_obs(f, 200, 300, 80, 80, 0, 1) for f in range(30)]
+    o += [_sized_obs(f, 900, 300, 150, 105, 1, 2) for f in range(30)]
+    # After 60 frames (2.0 s at 30 fps), both boxes changed perspective scale (swapped sizes)
+    # while staying near their original positions.
+    o += [_sized_obs(f, 220, 300, 150, 105, 1, 3) for f in range(90, 120)]
+    o += [_sized_obs(f, 880, 300, 80, 80, 0, 4) for f in range(90, 120)]
+    app = colours(o, lambda x: GREY)
+    physical = make_round(o, unknown_since={0: 30, 1: 30})
+    relink_round(physical, app, FPS, SIZE, policy)
+    assert track_of(physical, 100, 220) == OFFSET
+    assert track_of(physical, 100, 880) == OFFSET + 1

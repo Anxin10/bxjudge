@@ -124,6 +124,24 @@ def containment(a, b):
     return overlap / ((a[2] - a[0]) * (a[3] - a[1]))
 
 
+def _is_rim_sliver_upgrade(sliver_box, full_box, dup_cont: float) -> bool:
+    """True when ``full_box`` closely encloses a flattened rim-occluded ``sliver_box``."""
+    if containment(sliver_box, full_box) < dup_cont:
+        return False
+    sw = sliver_box[2] - sliver_box[0]
+    sh = sliver_box[3] - sliver_box[1]
+    fw = full_box[2] - full_box[0]
+    fh = full_box[3] - full_box[1]
+    if sw <= 0 or sh <= 0 or fw <= 0 or fh <= 0:
+        return False
+    s_area, f_area = sw * sh, fw * fh
+    if f_area <= s_area or f_area > 3.5 * s_area:
+        return False
+    if min(fw / sw, fh / sh) > 1.35:
+        return False
+    return (min(fw, fh) / max(fw, fh)) > (min(sw, sh) / max(sw, sh))
+
+
 def _appearance(value):
     if value is None:
         return None
@@ -480,10 +498,10 @@ class TwoBeyTracker:
         if len(shapes) > 1:
             raise ValueError("appearance dimensions changed")
         prepared.sort(key=lambda item: (-item[0]["score"], item[0]["native_id"]))
-        kept = []
+        border = self.policy["min_frame_border_px"]
+        valid = []
         rejected = []
         for d, a in prepared:
-            border = self.policy["min_frame_border_px"]
             if (
                 d["box"][0] < border
                 or d["box"][1] < border
@@ -497,24 +515,39 @@ class TwoBeyTracker:
                         "reason": "border_truncated_object_unverified",
                     }
                 )
-                continue
+            else:
+                valid.append((d, a))
+
+        def _different_owners(x, y) -> bool:
+            return (
+                x["native_id"] in self.native_owners
+                and y["native_id"] in self.native_owners
+                and self.native_owners[x["native_id"]] != self.native_owners[y["native_id"]]
+            )
+
+        def _has_disjoint_peer(x, y) -> bool:
+            return any(
+                iou(peer["box"], x["box"]) == 0 and iou(peer["box"], y["box"]) == 0
+                for peer, _ in valid
+                if peer is not x and peer is not y
+            )
+
+        dup_iou = self.policy["duplicate_iou"]
+        dup_cont = self.policy["duplicate_containment"]
+        kept = []
+        for d, a in valid:
             duplicate = next(
                 (
                     other
                     for other, _ in kept
-                    if iou(d["box"], other["box"]) >= self.policy["duplicate_iou"]
+                    if iou(d["box"], other["box"]) >= dup_iou
                     and (
                         any(
-                            iou(other["box"], peer["box"]) < self.policy["duplicate_iou"]
+                            iou(other["box"], peer["box"]) < dup_iou
                             for peer, _ in kept
                             if peer is not other
                         )
-                        or not (
-                            d["native_id"] in self.native_owners
-                            and other["native_id"] in self.native_owners
-                            and self.native_owners[d["native_id"]]
-                            != self.native_owners[other["native_id"]]
-                        )
+                        or not _different_owners(d, other)
                     )
                 ),
                 None,
@@ -528,8 +561,57 @@ class TwoBeyTracker:
                         "duplicate_of": duplicate["native_id"],
                     }
                 )
-            else:
-                kept.append((d, a))
+                continue
+            contained_in = next(
+                (
+                    other
+                    for other, _ in kept
+                    if containment(d["box"], other["box"]) >= dup_cont
+                    and not _different_owners(d, other)
+                    and all(iou(d["box"], k["box"]) == 0 for k, _ in kept if k is not other)
+                    and _has_disjoint_peer(d, other)
+                ),
+                None,
+            )
+            if contained_in is not None:
+                rejected.append(
+                    {
+                        **d,
+                        "frame": frame,
+                        "reason": "duplicate_box",
+                        "duplicate_of": contained_in["native_id"],
+                        "duplicate_kind": "contained",
+                    }
+                )
+                continue
+            upgrade_idx = next(
+                (
+                    idx
+                    for idx, (other, _) in enumerate(kept)
+                    if _is_rim_sliver_upgrade(other["box"], d["box"], dup_cont)
+                    and not _different_owners(d, other)
+                    and all(iou(d["box"], k["box"]) == 0 for k, _ in kept if k is not other)
+                    and _has_disjoint_peer(d, other)
+                ),
+                None,
+            )
+            if upgrade_idx is not None:
+                sliver, _ = kept[upgrade_idx]
+                kept[upgrade_idx] = (d, a)
+                for r in rejected:
+                    if r.get("duplicate_of") == sliver["native_id"]:
+                        r["duplicate_of"] = d["native_id"]
+                rejected.append(
+                    {
+                        **sliver,
+                        "frame": frame,
+                        "reason": "duplicate_box",
+                        "duplicate_of": d["native_id"],
+                        "duplicate_kind": "contained",
+                    }
+                )
+                continue
+            kept.append((d, a))
         dt = 1 if self.previous < 0 else frame - self.previous
         # Pre-merge motion: predict() overwrites statePost, so read it first.
         before = [

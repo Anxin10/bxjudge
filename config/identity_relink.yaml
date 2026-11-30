@@ -15,6 +15,14 @@ colour_weight: 2.0
 colour_sep_low: 0.15
 colour_sep_high: 0.45
 
+# Collision-local re-ID: compare clean pre-break tail appearance/box scale
+# against clean post-break head appearance/box scale so launcher/rail drift
+# cannot override local continuity across a collision.
+local_colour_weight: 2.0
+local_size_weight: 1.5
+local_size_max_gap_s: 0.5
+local_size_max_dist_ratio: 0.25
+
 # Trajectory cost = distance from where the top was predicted to be, divided by
 # (motion_base_ratio + motion_speed_ratio_per_s * gap seconds) of the frame
 # diagonal: the longer the gap, the more the top may have moved. Capped.

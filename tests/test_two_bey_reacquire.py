@@ -191,3 +191,51 @@ def test_a_box_owned_by_the_other_top_is_never_hidden_as_a_duplicate():
     result = t.update(2, [det(3, 10, A), det(2, 100, B), inner])
     [rejected] = result["unassigned"]
     assert rejected["reason"] == "unassigned_two_target_capacity_or_gate"
+
+
+def test_lower_score_rim_sliver_inside_full_box_is_deduplicated_before_assignment():
+    # Entity 2 briefly had only a rim sliver (native 3) on frame 1; on frame 2 the
+    # detector returns both the high-score full box (native 2) and the low-score
+    # upper sliver (native 3) while entity 1 is disjoint. The sliver must be
+    # deduplicated before assignment instead of stealing entity 2 via native_id_bonus.
+    t = TwoBeyTracker((200, 100), 30, POLICY)
+    full1 = {"native_id": 1, "box": [10, 10, 50, 50], "score": 0.92, "appearance": list(A)}
+    full2 = {"native_id": 2, "box": [100, 10, 140, 46], "score": 0.87, "appearance": list(B)}
+    sliver = {"native_id": 3, "box": [101, 10, 139, 24], "score": 0.85, "appearance": list(B)}
+    t.update(0, [full1, full2])
+    t.update(1, [full1, sliver])
+    low_sliver = {**sliver, "score": 0.37}
+    result = t.update(2, [full1, full2, low_sliver])
+    assert entity_of(result, 2) == 2
+    assert entity_of(result, 3) is None
+    [rejected] = result["unassigned"]
+    assert rejected["native_id"] == 3
+    assert rejected["reason"] == "duplicate_box"
+    assert rejected["duplicate_kind"] == "contained"
+    assert rejected["duplicate_of"] == 2
+
+
+def test_higher_score_rim_sliver_upgrades_to_full_enclosing_box():
+    # Behind the clear rim arch, a narrow upper sliver can score higher than the full
+    # enclosing box while the other top is visibly disjoint (and even match the slot's
+    # previous native_id from a sliver-only frame). Upgrade to the full box and demote
+    # the sliver to a contained duplicate without owning an unowned sliver's native id.
+    t = TwoBeyTracker((200, 100), 30, POLICY)
+    full1 = {"native_id": 1, "box": [10, 10, 50, 50], "score": 0.90, "appearance": list(A)}
+    full2 = {"native_id": 2, "box": [100, 10, 140, 46], "score": 0.90, "appearance": list(B)}
+    t.update(0, [full1, full2])
+    # Frame 1: both tops observed with new native IDs near entity 2's upper edge;
+    # sliver (native 3, score 0.82) sits closer to entity 2's centre than full box
+    # (native 4, score 0.65, shifted down by 14px) — upgrade must still pick native 4
+    # and never own native 3.
+    sliver = {"native_id": 3, "box": [101, 20, 139, 34], "score": 0.82, "appearance": list(B)}
+    full2_occ = {"native_id": 4, "box": [100, 19, 140, 55], "score": 0.65, "appearance": list(B)}
+    result = t.update(1, [full1, sliver, full2_occ])
+    assert entity_of(result, 4) == 2
+    assert entity_of(result, 3) is None
+    [rejected] = result["unassigned"]
+    assert rejected["native_id"] == 3
+    assert rejected["reason"] == "duplicate_box"
+    assert rejected["duplicate_kind"] == "contained"
+    assert rejected["duplicate_of"] == 4
+    assert 3 not in t.native_owners and 3 not in t.native_anchor_owner

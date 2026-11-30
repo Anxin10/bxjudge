@@ -45,6 +45,10 @@ KEYS = {
     "colour_weight": (0.0, 100.0),
     "colour_sep_low": (0.0, 1.0),
     "colour_sep_high": (0.0, 1.0),
+    "local_colour_weight": (0.0, 100.0),
+    "local_size_weight": (0.0, 100.0),
+    "local_size_max_gap_s": (0.0, 60.0),
+    "local_size_max_dist_ratio": (0.0, 10.0),
     "motion_weight": (0.0, 100.0),
     "motion_base_ratio": (0.0, 10.0),
     "motion_speed_ratio_per_s": (0.0, 100.0),
@@ -57,11 +61,20 @@ KEYS = {
     "forced_margin": (0.0, 1000.0),
 }
 INT_KEYS = {"profile_frames", "piece_colour_frames", "overlap_tolerance_frames", "beam_width"}
+OPTIONAL_DEFAULTS = {
+    "local_colour_weight": 2.0,
+    "local_size_weight": 1.5,
+    "local_size_max_gap_s": 0.5,
+    "local_size_max_dist_ratio": 0.25,
+}
 
 
 @config_loader
 def load_relink_policy(path=DEFAULT_CONFIG) -> dict:
     p = yaml.safe_load(Path(path).read_text())
+    if isinstance(p, dict):
+        for key, default in OPTIONAL_DEFAULTS.items():
+            p.setdefault(key, default)
     if not isinstance(p, dict) or set(p) != set(KEYS):
         raise ValueError("identity relink policy needs exactly: " + ", ".join(sorted(KEYS)))
     for key, (low, high) in KEYS.items():
@@ -103,6 +116,12 @@ class Piece:
     source_entity: int | None  # tracked pieces: the tracker's entity
     fixed: int | None = None  # label for trusted pieces
     colour: np.ndarray | None = None
+    merged_solo: bool = False  # single merged box inside a merge episode
+    head_colour: np.ndarray | None = None
+    tail_colour: np.ndarray | None = None
+    head_size: tuple[float, float] | None = None
+    tail_size: tuple[float, float] | None = None
+    has_clean: bool = False
     start: int = field(init=False)
     end: int = field(init=False)
 
@@ -144,6 +163,31 @@ def _boxes_overlap(a, b) -> bool:
     return min(a[2], b[2]) > max(a[0], b[0]) and min(a[3], b[3]) > max(a[1], b[1])
 
 
+def _median_hist(hists: list[np.ndarray]) -> np.ndarray | None:
+    if not hists:
+        return None
+    stacked = np.stack(hists)
+    med = np.median(stacked, axis=0)
+    total = float(med.sum())
+    if total > 0:
+        return med / total
+    mean = np.mean(stacked, axis=0)
+    mean_total = float(mean.sum())
+    return mean / mean_total if mean_total > 0 else None
+
+
+def _median_size(dets: list[dict]) -> tuple[float, float] | None:
+    valid = [
+        (float(d["box"][2] - d["box"][0]), float(d["box"][3] - d["box"][1]))
+        for d in dets
+        if d["box"][2] > d["box"][0] and d["box"][3] > d["box"][1]
+    ]
+    if not valid:
+        return None
+    ws, hs = zip(*valid)
+    return (float(np.median(ws)), float(np.median(hs)))
+
+
 def _piece_colour(dets, appearances, limit, overlapping=None) -> np.ndarray | None:
     pairs = [
         (d, h)
@@ -160,14 +204,19 @@ def _piece_colour(dets, appearances, limit, overlapping=None) -> np.ndarray | No
     if len(hists) > limit:
         indices = np.linspace(0, len(hists) - 1, limit, dtype=int)
         hists = [hists[i] for i in indices]
-    stacked = np.stack(hists)
-    med = np.median(stacked, axis=0)
-    total = float(med.sum())
-    if total > 0:
-        return med / total
-    mean = np.mean(stacked, axis=0)
-    mean_total = float(mean.sum())
-    return mean / mean_total if mean_total > 0 else None
+    return _median_hist(hists)
+
+
+def _clean_dets(piece: Piece, overlapping: set, by_frame: dict[int, list[dict]]) -> list[dict]:
+    if piece.merged_solo:
+        return []
+    if piece.origin == "tracked":
+        return [d for d in piece.dets if (d["frame"], tuple(d["box"])) not in overlapping]
+    return [
+        d
+        for d in piece.dets
+        if not any(_boxes_overlap(d["box"], o["box"]) for o in by_frame.get(d["frame"], ()))
+    ]
 
 
 def _solo_breaks(frames_of: dict, windows: list[tuple[int, int]]) -> set[int]:
@@ -187,6 +236,21 @@ def _solo_breaks(frames_of: dict, windows: list[tuple[int, int]]) -> set[int]:
         }
         breaks |= {f for f in range(start + 1, end + 1) if (f in solo) != (f - 1 in solo)}
     return breaks
+
+
+def _is_merged_solo(
+    chunk: list[dict],
+    frames_of: dict,
+    windows: list[tuple[int, int]],
+) -> bool:
+    """True if a tracked piece sits inside a merge episode with only one box per frame."""
+    start, end = chunk[0]["frame"], chunk[-1]["frame"]
+    if not any(w_start <= start and end < w_end for w_start, w_end in windows):
+        return False
+    return all(
+        sum(d["frame"] in frames for frames in frames_of.values()) == 1
+        for d in chunk
+    )
 
 
 def build_pieces(record: dict, entities: list[int], appearances: dict, fps: float, policy: dict):
@@ -245,7 +309,15 @@ def build_pieces(record: dict, entities: list[int], appearances: dict, fps: floa
         first_break = min(breaks) if breaks else None
         for chunk in _split(dets, breaks, gap):
             trusted = first_break is None or chunk[-1]["frame"] < first_break
-            piece = Piece(len(pieces), chunk, "tracked", track_id, fixed=track_id if trusted else None)
+            merged_solo = not trusted and _is_merged_solo(chunk, frames_of, merge_windows)
+            piece = Piece(
+                len(pieces),
+                chunk,
+                "tracked",
+                track_id,
+                fixed=track_id if trusted else None,
+                merged_solo=merged_solo,
+            )
             pieces.append(piece)
         head = [d for d in dets if first_break is None or d["frame"] < first_break]
         profiles[track_id] = _piece_colour(
@@ -261,10 +333,26 @@ def build_pieces(record: dict, entities: list[int], appearances: dict, fps: floa
     for dets in by_native.values():
         for chunk in _split(dets, set(), gap):
             pieces.append(Piece(len(pieces), chunk, "candidate", None))
+    limit = policy["piece_colour_frames"]
     for piece in pieces:
-        piece.colour = _piece_colour(
-            piece.dets, appearances, policy["piece_colour_frames"], overlapping
-        )
+        piece.colour = _piece_colour(piece.dets, appearances, limit, overlapping)
+        clean = _clean_dets(piece, overlapping, by_frame)
+        piece.has_clean = bool(clean)
+        if clean:
+            head_clean = clean[:limit]
+            tail_clean = clean[-limit:]
+            piece.head_size = _median_size(head_clean)
+            piece.tail_size = _median_size(tail_clean)
+            piece.head_colour = _median_hist([
+                h
+                for d in head_clean
+                if (h := _hist(appearances.get((d["frame"], tuple(d["box"]))))) is not None
+            ])
+            piece.tail_colour = _median_hist([
+                h
+                for d in tail_clean
+                if (h := _hist(appearances.get((d["frame"], tuple(d["box"]))))) is not None
+            ])
     pieces.sort(key=lambda p: (p.start, p.end, p.index))
     return pieces, profiles
 
@@ -274,7 +362,8 @@ class _State:
     cost: float
     labels: dict  # piece index -> label (track id) or None (dropped)
     last: dict  # label -> Piece
-    detail: dict  # piece index -> (colour_cost, motion_cost)
+    clean_history: dict  # label -> tuple[Piece, ...]
+    detail: dict  # piece index -> (appearance_cost, motion_cost)
 
 
 def _motion_cost(prev: Piece, piece: Piece, fps, diagonal, policy) -> float:
@@ -287,6 +376,84 @@ def _motion_cost(prev: Piece, piece: Piece, fps, diagonal, policy) -> float:
     return min(distance / max(allow, 1e-9), policy["motion_cost_cap"])
 
 
+def _latest_clean(history: tuple[Piece, ...], start: int, tol: int) -> Piece | None:
+    prior = [q for q in history if q.end < start + tol]
+    if prior:
+        return max(prior, key=lambda q: q.end)
+    return history[-1] if history else None
+
+
+def _local_size_applicable(
+    piece: Piece,
+    prev_clean: Piece | None,
+    other_clean: Piece | None,
+    fps: float,
+    diagonal: float,
+    policy: dict,
+) -> bool:
+    if (
+        piece.origin != "tracked"
+        or piece.head_size is None
+        or prev_clean is None
+        or other_clean is None
+        or prev_clean.tail_size is None
+        or other_clean.tail_size is None
+    ):
+        return False
+    max_gap = policy["local_size_max_gap_s"]
+    max_dist = policy["local_size_max_dist_ratio"]
+    for ref in (prev_clean, other_clean):
+        gap_s = max(0, piece.start - ref.end) / fps
+        dist = float(np.linalg.norm(piece.head() - ref.tail())) / diagonal
+        if gap_s > max_gap or dist > max_dist:
+            return False
+    return True
+
+
+def _size_cost(head_size: tuple[float, float], tail_size: tuple[float, float]) -> float:
+    w1, h1 = head_size
+    w0, h0 = tail_size
+    return min(abs(math.log(w1 / w0)) + abs(math.log(h1 / h0)), 1.0)
+
+
+def _appearance_cost(
+    piece: Piece,
+    label: int,
+    prev_clean: Piece | None,
+    other_clean: Piece | None,
+    profiles: dict,
+    trust: float,
+    fps: float,
+    diagonal: float,
+    policy: dict,
+) -> float:
+    total = 0.0
+    if trust > 0 and piece.colour is not None and profiles.get(label) is not None:
+        total += policy["colour_weight"] * trust * bhattacharyya(piece.colour, profiles[label])
+    if (
+        policy["local_colour_weight"] > 0
+        and piece.head_colour is not None
+        and prev_clean is not None
+        and prev_clean.tail_colour is not None
+        and other_clean is not None
+        and other_clean.tail_colour is not None
+    ):
+        local_sep = bhattacharyya(prev_clean.tail_colour, other_clean.tail_colour)
+        low, high = policy["colour_sep_low"], policy["colour_sep_high"]
+        local_trust = min(1.0, max(0.0, (local_sep - low) / (high - low)))
+        if local_trust > 0:
+            total += (
+                policy["local_colour_weight"]
+                * local_trust
+                * bhattacharyya(piece.head_colour, prev_clean.tail_colour)
+            )
+    if policy["local_size_weight"] > 0 and _local_size_applicable(
+        piece, prev_clean, other_clean, fps, diagonal, policy
+    ):
+        total += policy["local_size_weight"] * _size_cost(piece.head_size, prev_clean.tail_size)
+    return total
+
+
 def relink(pieces, profiles, labels, fps, frame_size, policy):
     """Beam search over piece labels. Returns the best state and the colour trust."""
     diagonal = math.hypot(*frame_size)
@@ -296,7 +463,7 @@ def relink(pieces, profiles, labels, fps, frame_size, policy):
     low, high = policy["colour_sep_low"], policy["colour_sep_high"]
     trust = min(1.0, max(0.0, (separation - low) / (high - low)))
     tol = policy["overlap_tolerance_frames"]
-    beam = [_State(0.0, {}, {}, {})]
+    beam = [_State(0.0, {}, {}, {}, {})]
     for piece in pieces:
         options = [piece.fixed] if piece.fixed is not None else [a, b, None]
         nxt = []
@@ -305,20 +472,44 @@ def relink(pieces, profiles, labels, fps, frame_size, policy):
                 if label is None:
                     drop = policy["drop_cost_tracked"] if piece.origin == "tracked" else policy["drop_cost_candidate"]
                     nxt.append(_State(state.cost + drop, {**state.labels, piece.index: None},
-                                      state.last, {**state.detail, piece.index: (None, None)}))
+                                      state.last, state.clean_history,
+                                      {**state.detail, piece.index: (None, None)}))
                     continue
                 prev = state.last.get(label)
                 if prev is not None and piece.start <= prev.end - tol:
                     continue  # one top cannot be in two places at once
-                colour = 0.0
-                if trust > 0 and piece.colour is not None and profiles.get(label) is not None:
-                    colour = trust * bhattacharyya(piece.colour, profiles[label])
-                motion = _motion_cost(prev, piece, fps, diagonal, policy) if prev is not None else 0.0
-                cost = 0.0 if piece.fixed is not None else (
-                    policy["colour_weight"] * colour + policy["motion_weight"] * motion)
-                last = {**state.last, label: piece} if prev is None or piece.end >= prev.end else state.last
-                nxt.append(_State(state.cost + cost, {**state.labels, piece.index: label}, last,
-                                  {**state.detail, piece.index: (colour, motion)}))
+                other = b if label == a else a
+                prev_clean = _latest_clean(state.clean_history.get(label, ()), piece.start, tol)
+                other_clean = _latest_clean(state.clean_history.get(other, ()), piece.start, tol)
+                appearance = (
+                    0.0
+                    if piece.fixed is not None
+                    else _appearance_cost(
+                        piece, label, prev_clean, other_clean, profiles, trust, fps, diagonal, policy
+                    )
+                )
+                motion = (
+                    0.0
+                    if piece.fixed is not None or prev is None
+                    else policy["motion_weight"] * _motion_cost(prev, piece, fps, diagonal, policy)
+                )
+                cost = appearance + motion
+                if piece.merged_solo:
+                    last = state.last
+                elif prev is None or piece.end >= prev.end:
+                    last = {**state.last, label: piece}
+                else:
+                    last = state.last
+                if piece.has_clean:
+                    clean_history = {
+                        **state.clean_history,
+                        label: (*state.clean_history.get(label, ()), piece),
+                    }
+                else:
+                    clean_history = state.clean_history
+                nxt.append(_State(state.cost + cost, {**state.labels, piece.index: label},
+                                  last, clean_history,
+                                  {**state.detail, piece.index: (appearance, motion)}))
         if not nxt:
             continue
         nxt.sort(key=lambda s: s.cost)
@@ -334,23 +525,37 @@ def _evidence(piece, pieces, best, labels, fps, frame_size, profiles, trust, pol
     if label is None:
         return {"decision": "dropped"}
     other = labels[1] if label == labels[0] else labels[0]
-    colour, motion = best.detail[piece.index]
+    appearance, motion = best.detail[piece.index]
     diagonal = math.hypot(*frame_size)
-    other_colour = 0.0
-    if trust > 0 and piece.colour is not None and profiles.get(other) is not None:
-        other_colour = trust * bhattacharyya(piece.colour, profiles[other])
-    # The other top's latest piece that ended before this one started.
+    tol = policy["overlap_tolerance_frames"]
+    clean_label = tuple(
+        q for q in pieces
+        if q.index != piece.index and q.has_clean and best.labels.get(q.index, q.fixed) == label
+    )
+    clean_other = tuple(
+        q for q in pieces
+        if q.index != piece.index and q.has_clean and best.labels.get(q.index, q.fixed) == other
+    )
+    prev_clean_label = _latest_clean(clean_label, piece.start, tol)
+    prev_clean_other = _latest_clean(clean_other, piece.start, tol)
+    other_appearance = _appearance_cost(
+        piece, other, prev_clean_other, prev_clean_label, profiles, trust, fps, diagonal, policy
+    )
+    # The other top's latest non-merged piece that ended before this one started.
     prev_other = max(
         (q for q in pieces
-         if q.index != piece.index and best.labels.get(q.index, q.fixed) == other and q.end < piece.start),
+         if q.index != piece.index and not q.merged_solo
+         and best.labels.get(q.index, q.fixed) == other and q.end < piece.start),
         key=lambda q: q.end,
         default=None,
     )
     other_motion = (
-        _motion_cost(prev_other, piece, fps, diagonal, policy) if prev_other is not None else motion
+        policy["motion_weight"] * _motion_cost(prev_other, piece, fps, diagonal, policy)
+        if prev_other is not None
+        else motion
     )
-    colour_margin = policy["colour_weight"] * (other_colour - colour)
-    motion_margin = policy["motion_weight"] * (other_motion - motion)
+    colour_margin = other_appearance - appearance
+    motion_margin = other_motion - motion
     margin = colour_margin + motion_margin
     if margin < policy["forced_margin"]:
         method = "forced"
