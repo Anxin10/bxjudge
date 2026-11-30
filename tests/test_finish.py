@@ -739,6 +739,78 @@ def test_stop_frame_fusion_terminal_motion_guard(th):
     assert res == (None, None)
 
 
+def test_stop_frame_fusion_terminal_motion_guard_ignores_brief_hand_sweep(th):
+    # Top stops at f=100 (100..220), then a brief 5-frame hand sweep over the
+    # stopped top at f=150..154 spikes its box center +65px (>45px) before
+    # returning to rest. Must keep the true stop at f=101 instead of killing it.
+    centers = {f: (100.0 + f * 5.0, 200.0) for f in range(100)}
+    centers.update({f: (600.0, 200.0) for f in range(100, 220)})
+    for f in range(150, 155):
+        centers[f] = (665.0, 200.0)
+    track = make_track(1, 'bey', centers)
+
+    activity = {f: 8.0 for f in range(220)}
+    rate = {f: 0.0 for f in range(220)}
+    laplacian = {f: 150.0 for f in range(220)}
+    fusion = {
+        "enabled": True,
+        "still_frames": 12,
+        "still_moving_px": 3.8,
+        "still_max_rot_rate_deg": 0.3,
+        "still_min_laplacian_var": 80.0,
+        "terminal_motion_guard_px": 45.0,
+    }
+    assert stop_frame(track, activity, rate, 'right', th,
+                      laplacian=laplacian, fusion=fusion) == (101, 'still')
+
+
+def test_stop_frame_fusion_terminal_motion_guard_validates_min_frames(th):
+    centers = {f: (500.0, 200.0) for f in range(100)}
+    track = make_track(1, 'bey', centers)
+    fusion = {
+        "enabled": True,
+        "still_frames": 12,
+        "terminal_motion_guard_px": 45.0,
+        "terminal_motion_guard_min_frames": 0,
+    }
+    with pytest.raises(ValueError):
+        stop_frame(track, {f: 1.0 for f in range(100)}, {f: 0.0 for f in range(100)},
+                   'right', th, laplacian={f: 150.0 for f in range(100)}, fusion=fusion)
+
+
+def test_stop_frame_fusion_reverse_frames_rejects_period4_blade_strobe(th):
+    # At 120 FPS, physical_time scales th.reverse_frames to 3 frames (25 ms), which
+    # matches a spinning 3-blade top's period-4 optical-flow strobe (+1, -1, -1, -1).
+    # With fusion reverse_frames=6, the spinning strobe is rejected while a genuinely
+    # stopped/settling top with >=6 consecutive reversed frames is still detected.
+    from dataclasses import replace
+
+    th_120 = replace(th, reverse_frames=3, still_frames=15, still_px=3.0, reverse_max_move_px=6.0)
+    frames = range(200)
+    centers = {f: (500.0 + (f % 2) * 1.0, 300.0) for f in frames}
+    track = make_track(1, 'bey', centers)
+    activity = {f: 15.0 for f in frames}
+    laplacian = {f: 300.0 for f in frames}
+    # Period-4 spinning strobe: 1 positive frame, 3 negative frames, repeating.
+    strobe_rate = {f: (1.5 if f % 4 == 0 else -1.0) for f in frames}
+    # Sustained reversal from f=120..145 (26 consecutive negative frames) after positive baseline.
+    real_stop_rate = {f: (2.0 if f < 120 else -1.0) for f in frames}
+    fusion = {
+        "enabled": True,
+        "still_frames": 12,
+        "reverse_frames": 6,
+        "still_moving_px": 3.8,
+        "still_max_rot_rate_deg": 0.3,
+        "still_min_laplacian_var": 80.0,
+        "reverse_min_laplacian_var": 180.0,
+        "terminal_motion_guard_px": 45.0,
+    }
+    assert stop_frame(track, activity, strobe_rate, 'left', th_120,
+                      laplacian=laplacian, fusion=fusion) == (None, None)
+    assert stop_frame(track, activity, real_stop_rate, 'left', th_120,
+                      laplacian=laplacian, fusion=fusion) == (120, 'reversed')
+
+
 def test_load_finish_fusion_config(tmp_path):
     assert load_finish_fusion_config(None) == {}
     assert load_finish_fusion_config(tmp_path / "nonexistent.yaml") == {}

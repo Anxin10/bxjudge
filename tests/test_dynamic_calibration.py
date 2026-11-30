@@ -379,3 +379,74 @@ def test_conditional_gap_rejects_outside_pickup_or_non_fixed_camera():
     norm_moving = normalize_tracks([make_track(1, "bey", {1: (float(cx), float(cy))})], moving.samples)
     assert norm_moving[0].dets == []
 
+
+def test_fixed_camera_refreshes_anchor_after_gradual_drift_without_losing_lock():
+    ref, c = stadium_scene(size=(640, 360))
+    drifted, truth = stadium_scene(size=(640, 360), shift=(3, -2))
+    obj = DynamicCalibration(
+        c, ref, 120.0, load_video_policy()["stadium_follow"], load_dynamic_policy(),
+        fixed_camera=True,
+    )
+    # Track cleanly past the 2 s refresh cooldown so _last_good_image is recorded at f=240.
+    for f in range(0, 241):
+        assert obj.update(f, ref).status == "tracking"
+    # Simulate stale original anchor failing with final_inliers_insufficient across the
+    # 0.5 s blur grace window (f=248..296) and expiring at check frame f=304 (64/120 > 0.5 s)
+    # while the live scene only drifted by (3, -2) px.
+    stale_anchor = obj.anchor
+    stale_anchor.align = lambda img: (
+        stale_anchor.last_diagnostic.update({"reason": "final_inliers_insufficient"}) or None
+    )
+    for f in range(241, 305):
+        s = obj.update(f, drifted)
+        assert s.status == "tracking" and s.alignment is not None
+    assert obj.anchor is not stale_anchor
+    assert obj.diagnostics[304]["tracking"]["anchor_refreshed_from"] == 240
+    assert (
+        mean_boundary_error(
+            warp_calibration(c, obj.samples[304].alignment, c.frame_size, c.name), truth, 640
+        )
+        < 2.0
+    )
+    # Subsequent frames continue tracking on the refreshed anchor without losing lock.
+    for f in range(305, 321):
+        s = obj.update(f, drifted)
+        assert s.status == "tracking" and s.alignment is not None
+
+
+def test_fixed_camera_anchor_refresh_rejects_occlusion_and_large_jump():
+    ref, c = stadium_scene(size=(640, 360))
+    jumped, _ = stadium_scene(size=(640, 360), shift=(45, -4))
+    obj = DynamicCalibration(
+        c, ref, 120.0, load_video_policy()["stadium_follow"], load_dynamic_policy(),
+        fixed_camera=True,
+    )
+    for f in range(0, 241):
+        assert obj.update(f, ref).status == "tracking"
+    stale_anchor = obj.anchor
+    stale_anchor.align = lambda img: (
+        stale_anchor.last_diagnostic.update({"reason": "final_inliers_insufficient"}) or None
+    )
+    # Within grace (f=248..296 <= 0.5 s): still tracking via grace, not refreshed yet.
+    for f in range(241, 300):
+        obj.update(f, ref)
+    assert obj.anchor is stale_anchor
+    # At grace expiry (f=304) with a large jump (> consistent_error_px), refresh must refuse and go lost.
+    for f in range(300, 305):
+        s = obj.update(f, jumped)
+    assert s.status == "lost" and s.alignment is None
+    assert obj.anchor is stale_anchor
+
+    # Flat occlusion at grace expiry must also stay lost.
+    obj2 = DynamicCalibration(
+        c, ref, 120.0, load_video_policy()["stadium_follow"], load_dynamic_policy(),
+        fixed_camera=True,
+    )
+    for f in range(0, 241):
+        obj2.update(f, ref)
+    flat = np.full_like(ref, 128)
+    s_flat = None
+    for f in range(241, 305):
+        s_flat = obj2.update(f, flat if f == 304 else ref)
+    assert s_flat.status == "lost" and s_flat.alignment is None
+

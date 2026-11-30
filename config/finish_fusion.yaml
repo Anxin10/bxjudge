@@ -11,11 +11,15 @@ still_moving_px: 3.8
 still_max_rot_rate_deg: 0.3
 still_min_laplacian_var: 80.0
 
-# Precession noise suppression for reversal stops
+# Precession noise suppression for reversal stops (6 frames = 50 ms at 120 FPS,
+# preventing period-4 blade-passing optical-flow strobes on spinning winners)
+reverse_frames: 6
 reverse_min_laplacian_var: 180.0
 
-# Terminal stop persistence guard (pixels across stadium before considering motion resumed)
+# Terminal stop persistence guard (pixels across stadium before considering motion resumed;
+# requires sustained consecutive frames so a brief post-finish hand sweep does not kill a stop)
 terminal_motion_guard_px: 45.0
+terminal_motion_guard_min_frames: 12
 
 # E4b continuous-approach guard (default off). A stop candidate is rejected unless the
 # top was observed in every one of the preceding frames. A gap right before a "stop"

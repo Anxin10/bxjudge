@@ -263,6 +263,22 @@ def _longest_run(frames: list[int]) -> int:
     return best
 
 
+def _max_consecutive_over(
+    points: list[tuple[float, float]],
+    origin: tuple[float, float],
+    limit: float,
+) -> int:
+    best = run = 0
+    for p in points:
+        if math.dist(origin, p) > limit:
+            run += 1
+            if run > best:
+                best = run
+        else:
+            run = 0
+    return best
+
+
 def stop_supported(t: Track, start: int, end: int, activity: dict[int, float],
                    gate: TiltGate, fps: float, frame_height: float) -> bool:
     """Whether the stop run [start, end] passes the E4c gate (strict stillness or a fall)."""
@@ -320,6 +336,9 @@ def stop_frame(
     candidates: list[tuple[int, str]] = []
 
     req_still_frames = fusion.get("still_frames", th.still_frames) if fusion_enabled else th.still_frames
+    req_reverse_frames = fusion.get("reverse_frames", th.reverse_frames) if fusion_enabled else th.reverse_frames
+    if fusion_enabled and (type(req_reverse_frames) is not int or req_reverse_frames < 1):
+        raise ValueError("reverse_frames must be a positive integer")
     still_moving_px = fusion.get("still_moving_px", 2.5) if fusion_enabled else th.still_px
     still_max_rot = fusion.get("still_max_rot_rate_deg", 0.3) if fusion_enabled else 0.5
     still_min_lap = fusion.get("still_min_laplacian_var", 100.0) if fusion_enabled else 100.0
@@ -359,7 +378,7 @@ def stop_frame(
         if baseline is None:
             learn_run = learn_run + 1 if slow and sign == learn_sign else int(slow)
             learn_sign = sign if slow else None
-            if learn_run >= th.reverse_frames:
+            if learn_run >= req_reverse_frames:
                 baseline = sign
         reversed_now = slow and baseline is not None and sign != baseline
 
@@ -367,7 +386,7 @@ def stop_frame(
             reversed_now = False
 
         reverse_run = reverse_run + 1 if reversed_now else 0
-        if reverse_run == th.reverse_frames:
+        if reverse_run == req_reverse_frames:
             cand_frame = f - reverse_run + 1
             if cand_frame >= min_frame:
                 candidates.append((cand_frame, 'reversed'))
@@ -388,18 +407,23 @@ def stop_frame(
         _positive_fps(fps)
         if not math.isfinite(frame_height) or frame_height <= 0:
             raise ValueError("frame_height must be positive and finite")
-        run_length = {"still": req_still_frames, "reversed": th.reverse_frames}
+        run_length = {"still": req_still_frames, "reversed": req_reverse_frames}
         candidates = [(cand_frame, kind) for cand_frame, kind in candidates
                       if stop_supported(t, cand_frame, cand_frame + run_length[kind] - 1,
                                         activity, gate, fps, frame_height)]
 
     if fusion_enabled and guard_disp is not None and candidates:
+        guard_min_frames = fusion.get("terminal_motion_guard_min_frames", req_still_frames)
+        if type(guard_min_frames) is not int or guard_min_frames < 1:
+            raise ValueError("terminal_motion_guard_min_frames must be a positive integer")
         valid_candidates = []
         for cand_frame, kind in candidates:
             idx = frame_indices[cand_frame]
             pt = centers[cand_frame]
             active = [centers[sorted_frames[k]] for k in range(idx, max(idx + 1, len(sorted_frames) - 30))]
-            if not any(math.dist(pt, p2) > guard_disp for p2 in active):
+            # Require sustained displacement past guard_disp so a brief post-finish hand
+            # sweep / detector glitch does not wipe out the true stop frame.
+            if _max_consecutive_over(active, pt, guard_disp) < guard_min_frames:
                 valid_candidates.append((cand_frame, kind))
         candidates = valid_candidates
 

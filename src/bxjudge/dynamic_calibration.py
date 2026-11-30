@@ -106,7 +106,10 @@ class DynamicCalibration:
         self.check_stride = max(1, round(fps / 15)) if self.fixed_camera else 1
         self._last_good_alignment = None
         self._last_good_frame = -math.inf
+        self._last_good_image = None
+        self._anchor_frame = 0
         self._blur_grace_s = 0.5
+        self._anchor_refresh_cooldown_s = 2.0
         self.anchor = StadiumFollower(c, reference, follow_policy)
         broad = {
             **follow_policy,
@@ -297,6 +300,50 @@ class DynamicCalibration:
                 }
                 self.diagnostics[f]["reason"] = None
 
+    def _try_refresh_fixed_anchor(self, frame, image):
+        """Refresh a stale fixed-camera anchor from the last directly verified frame.
+
+        Only replaces the anchor when the live frame passes full StadiumFollower
+        registration against the recent verified frame, stays within consistent_error_px
+        of it, and stays inside the global bounds relative to the original calibration.
+        """
+        if (
+            self._last_good_alignment is None
+            or self._last_good_image is None
+            or (frame - self._anchor_frame) / self.fps < self._anchor_refresh_cooldown_s
+        ):
+            return None, None
+        moved = warp_calibration(
+            self.c, self._last_good_alignment, self.c.frame_size, self.c.name
+        )
+        candidate_anchor = StadiumFollower(moved, self._last_good_image, self.follow_policy)
+        candidate_anchor.set_foreground_mask(
+            self.temporal.foreground_mask, self.temporal.cfg["min_visible_fraction"]
+        )
+        refreshed_local = candidate_anchor.align(image)
+        if refreshed_local is None:
+            return None, None
+        orig_h = self.anchor_h
+        self.anchor_h = np.array(self._last_good_alignment.homography)
+        refreshed_a = self._compose(refreshed_local)
+        if refreshed_a is None:
+            self.anchor_h = orig_h
+            return None, None
+        mbe = mean_boundary_error(
+            moved,
+            warp_calibration(self.c, refreshed_a, self.c.frame_size, self.c.name),
+            max(self.c.frame_size),
+        )
+        if not math.isfinite(mbe) or mbe > self.policy["consistent_error_px"]:
+            self.anchor_h = orig_h
+            return None, None
+        prev_good_frame = self._last_good_frame
+        self.anchor = candidate_anchor
+        self._anchor_frame = prev_good_frame
+        diag = dict(candidate_anchor.last_diagnostic)
+        diag["anchor_refreshed_from"] = prev_good_frame
+        return refreshed_a, diag
+
     def _keypoint_candidate(self, image, diagnostic):
         """One keypoint fit as a relocation candidate within the broad global bounds."""
         located = self.keypoint_locator.locate(image)
@@ -437,6 +484,10 @@ class DynamicCalibration:
             "edge_score_below_minimum",
             "ecc_nonconvergent",
         )
+        _REFRESH_ELIGIBLE_REASONS = (
+            *_SOFT_BLUR_REASONS,
+            "regional_support_insufficient",
+        )
         if (
             a is None
             and self.fixed_camera
@@ -453,6 +504,17 @@ class DynamicCalibration:
             diagnostic["reason"] = None
             self.diagnostics[frame] = diagnostic
             return sample
+        if (
+            a is None
+            and self.fixed_camera
+            and not self.lost
+            and diagnostic["reason"] in _REFRESH_ELIGIBLE_REASONS
+        ):
+            refreshed_a, refreshed_diag = self._try_refresh_fixed_anchor(frame, image)
+            if refreshed_a is not None:
+                a = refreshed_a
+                diagnostic["tracking"] = refreshed_diag
+                diagnostic["reason"] = None
         if a is not None:
             self.pending.clear()
             self.good_run += 1
@@ -465,8 +527,11 @@ class DynamicCalibration:
                 self.rejected_at = None
                 self._last_good_alignment = a
                 self._last_good_frame = frame
+                if self.fixed_camera:
+                    self._last_good_image = image.copy()
         else:
             self._last_good_alignment = None
+            self._last_good_image = None
             self.good_run = 0
             self.lost = True
             if self.rejected_at is None:
@@ -517,6 +582,7 @@ class DynamicCalibration:
                             moved, image.copy(), self.follow_policy
                         )
                         self.anchor_h = np.array(candidate.homography)
+                        self._anchor_frame = frame
                         self.segments.append(
                             {
                                 "id": len(self.segments),
