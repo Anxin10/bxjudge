@@ -121,6 +121,7 @@ from .trajectory_video import load_video_policy
 from .identity_relink import load_relink_policy, relink_round
 from .review_policy import (
     brief_track_gap_sides,
+    has_blocking_unknown,
     is_e13_waived_note,
     load_review_policy,
     longest_gap_frames,
@@ -1049,10 +1050,12 @@ def judge_video(
                     )
                 )
             ]
-            unknown = (
-                any(v == "unknown" for v in launch.touch.values())
-                or launch.air_collision == "maybe"
-                or "unknown" in spin.values()
+            unknown = has_blocking_unknown(
+                launch.touch,
+                launch.air_collision,
+                spin,
+                finish.finish,
+                review_policy=review_policy,
             )
             needs_review = (
                 finish.confidence < th.review_confidence

@@ -288,10 +288,39 @@ def rail_points(snap, reference_size) -> list | None:
     return [[round(x * sx, 1), round(y * sy, 1)] for x, y in projected]
 
 
+_VERIFIED_GEOMETRY_STATUSES = {"tracking", "relocated", "temporal_verified"}
+
+
+def _pack_live_frames(
+    samples: dict, lo: int, hi: int
+) -> list[list]:
+    """Deduplicated ``[frame, flat_homography_or_none, status]`` entries over ``[lo, hi]``."""
+    packed: list[list] = []
+    prev_h: list[float] | None = None
+    has_prev = False
+    for f in sorted(k for k in samples if lo <= k <= hi):
+        s = samples[f]
+        status = s.get("status")
+        al = s.get("alignment")
+        if al is not None and status in _VERIFIED_GEOMETRY_STATUSES:
+            h_flat = [round(float(v), 6) for row in al["homography"] for v in row]
+        else:
+            h_flat = None
+        if not has_prev or h_flat != prev_h:
+            packed.append([int(f), h_flat, status])
+            prev_h = h_flat
+            has_prev = True
+    return packed
+
+
 def stadium_zones(
-    calibration: dict | None, geometry: dict | None, frame: int | None
+    calibration: dict | None,
+    geometry: dict | None,
+    frame: int | None,
+    *,
+    frame_range: tuple[int, int] | None = None,
 ) -> dict:
-    """A verified launch-frame reference only, never live or borrowed geometry."""
+    """Launch-frame reference zones plus optional deduplicated live per-frame transforms."""
     if not calibration:
         return {"status": "missing", "zones": {}}
     zones = {k: calibration[k] for k in ZONES if calibration.get(k)}
@@ -300,7 +329,7 @@ def stadium_zones(
     if (
         best is None
         or best["alignment"] is None
-        or best["status"] not in {"tracking", "relocated", "temporal_verified"}
+        or best["status"] not in _VERIFIED_GEOMETRY_STATUSES
     ):
         return {"status": "unavailable", "zones": {}}
     warped = {k: _warp(v, best["alignment"]["homography"]) for k, v in zones.items()}
@@ -310,12 +339,26 @@ def stadium_zones(
         rail = _warp(calibration["rail"], best["alignment"]["homography"])
         if rail is not None:
             warped["rail"] = rail
-    return {
+    out: dict = {
         "status": "launch_reference",
         "zones": warped,
         "sample_frame": best["frame"],
         "sample_status": best["status"],
     }
+    if frame_range is not None and samples:
+        base_zones = {
+            k: [[round(float(x), 1), round(float(y), 1)] for x, y in pts]
+            for k, pts in zones.items()
+        }
+        if calibration.get("rail"):
+            base_zones["rail"] = [
+                [round(float(x), 1), round(float(y), 1)]
+                for x, y in calibration["rail"]
+            ]
+        lo, hi = frame_range
+        out["base_zones"] = base_zones
+        out["frames"] = _pack_live_frames(samples, lo, hi)
+    return out
 
 
 def round_boxes(
@@ -509,24 +552,6 @@ def build_view(
         fps = _fps(times)
         end_t = row.get("t_end")
         end_frame = round(end_t * fps) if isinstance(end_t, (int, float)) else None
-        pol = _default_review_policy()
-        frames_by_side = {side: [p[6] for p in pts] for side, pts in sides.items()}
-        gap_seconds = (
-            track_gap_seconds(frames_by_side, end_frame, fps)
-            if sides and end_frame is not None
-            else {}
-        )
-        waived_gap_sides = (
-            brief_track_gap_sides(frames_by_side, end_frame, fps, pol)
-            if sides and end_frame is not None
-            else set()
-        )
-        summary = round_summary(
-            row,
-            review_confidence,
-            waived_gap_sides=waived_gap_sides,
-            gap_seconds=gap_seconds,
-        )
         evidence = row["geometry_evidence"]
         key_evidence = (
             (
@@ -565,6 +590,24 @@ def build_view(
         launch_frame, launch_source = resolve_view_launch_frame(
             row, geometry, base_frame, end_frame
         )
+        pol = _default_review_policy()
+        frames_by_side = {side: [p[6] for p in pts] for side, pts in sides.items()}
+        gap_seconds = (
+            track_gap_seconds(frames_by_side, end_frame, fps, since=launch_frame)
+            if sides and end_frame is not None
+            else {}
+        )
+        waived_gap_sides = (
+            brief_track_gap_sides(frames_by_side, end_frame, fps, pol, since=launch_frame)
+            if sides and end_frame is not None
+            else set()
+        )
+        summary = round_summary(
+            row,
+            review_confidence,
+            waived_gap_sides=waived_gap_sides,
+            gap_seconds=gap_seconds,
+        )
         if launch_frame is not None and launch_frame != base_frame:
             summary["t_launch"] = times.get(launch_frame, launch_frame / fps)
         key = f"{Path(video).stem}_r{number}"
@@ -574,6 +617,11 @@ def build_view(
             geometry["identity"]["physical_initial_sides"]
             if two_bey is not None
             else {}
+        )
+        round_lo = max(0, (launch_frame if launch_frame is not None else 0) - round(fps))
+        round_hi = (
+            (end_frame if end_frame is not None else max(times, default=round_lo))
+            + round(fps)
         )
         payloads[key] = {
             **summary,
@@ -586,7 +634,9 @@ def build_view(
             ),
             "coordinate_size": (calibration or {}).get("frame_size") or [1280, 720],
             "stages": stage_states(summary["blocking_reasons"]),
-            "geometry": stadium_zones(calibration, geometry, launch_frame),
+            "geometry": stadium_zones(
+                calibration, geometry, launch_frame, frame_range=(round_lo, round_hi)
+            ),
             "calibration": {
                 "id": calib_id,
                 "kind": snap.kind if snap else None,

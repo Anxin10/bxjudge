@@ -207,6 +207,56 @@ def test_build_view_waives_brief_track_evidence_gaps_from_trajectory(tmp_path):
     assert flagged_stages == {"track", "finish"}
 
 
+def test_build_view_ignores_pre_launch_setup_gap_for_track_evidence_gap(tmp_path):
+    run_dir = tmp_path / "run"
+    traj_dir = run_dir / "trajectories"
+    traj_dir.mkdir(parents=True)
+    fps = 120.0
+    # B has a 2.2s gap before launch (f125..f394), but only a 3-frame (0.025s) gap
+    # during battle [418..819]. Must waive track_evidence_gap@B.
+    lines = ["frame,t,side,track_id,cls,x,y,zone,score"]
+    for f in range(418, 825):
+        lines.append(f"{f},{f / fps:.6f},X,1,bey,400.0,300.0,battle_area,0.95")
+    for f in list(range(39, 126)) + list(range(394, 421)) + list(range(424, 825)):
+        lines.append(f"{f},{f / fps:.6f},B,2,bey,500.0,320.0,battle_area,0.95")
+    (traj_dir / "v_r1.csv").write_text("\n".join(lines) + "\n")
+
+    rows = [
+        row(
+            round=1,
+            finish="xtreme",
+            winner="B",
+            needs_review=False,
+            confidence=0.92,
+            t_launch=418 / fps,
+            t_end=819 / fps,
+            review_reasons=["track_evidence_gap@B", "identity_relinked"],
+        )
+    ]
+    (run_dir / "rounds.json").write_text(json.dumps(rows))
+    view = jv.build_view(run_dir, 0.80)
+    r1 = view["rounds"]["v_r1"]
+    assert r1["state"] == "judged"
+    assert r1["blocking_reasons"] == []
+    by_code = {item["code"]: item for item in r1["info_reasons"]}
+    assert by_code["track_evidence_gap@B"]["category"] == "advisory"
+    assert by_code["track_evidence_gap@B"]["gap_s"] == pytest.approx(3 / fps, abs=0.01)
+    assert all(s["status"] == "ok" for s in r1["stages"])
+
+
+def test_partition_reasons_waives_launch_release_unobserved():
+    blocking, info = jv.partition_reasons(
+        ["launch_release_unobserved@1", "launch_release_unobserved@12"]
+    )
+    assert blocking == []
+    assert [item["code"] for item in info] == [
+        "launch_release_unobserved@1",
+        "launch_release_unobserved@12",
+    ]
+    assert all(item["category"] == "advisory" for item in info)
+    assert all(s["status"] == "ok" for s in jv.stage_states(blocking))
+
+
 def test_resolve_view_launch_frame_uses_round_release_then_battle_start():
     geom = {
         "phase": {"releases": {"1": 449}},
@@ -287,6 +337,33 @@ def test_stadium_zones_missing_unaligned_and_warped():
     out = jv.stadium_zones(calib, geometry, 100)
     assert out["status"] == "launch_reference" and out["sample_frame"] == 100
     assert out["zones"]["stadium"][1] == [15.0, -2.0]
+
+
+def test_stadium_zones_packs_deduplicated_live_frames_in_range():
+    calib = {"stadium": [[0, 0], [10, 0], [10, 10]], "battle_area": [[2, 2], [8, 2], [8, 8]]}
+    h1 = [[1, 0, 5], [0, 1, -2], [0, 0, 1]]
+    h2 = [[1, 0, 12], [0, 1, 3], [0, 0, 1]]
+    geometry = {
+        "samples": {
+            99: {"frame": 99, "status": "tracking", "alignment": {"homography": h1}},
+            100: {"frame": 100, "status": "tracking", "alignment": {"homography": h1}},
+            101: {"frame": 101, "status": "tracking", "alignment": {"homography": h1}},
+            102: {"frame": 102, "status": "lost", "alignment": None},
+            103: {"frame": 103, "status": "relocated", "alignment": {"homography": h2}},
+            104: {"frame": 104, "status": "bridged", "alignment": {"homography": h2}},
+        }
+    }
+    out = jv.stadium_zones(calib, geometry, 100, frame_range=(100, 104))
+    assert out["status"] == "launch_reference"
+    assert out["base_zones"]["stadium"] == [[0, 0], [10, 0], [10, 10]]
+    # f100 starts with h1; f101 is identical so deduplicated; f102 is lost (None);
+    # f103 is relocated h2; f104 is bridged (not verified) so marked None.
+    assert out["frames"] == [
+        [100, [1.0, 0.0, 5.0, 0.0, 1.0, -2.0, 0.0, 0.0, 1.0], "tracking"],
+        [102, None, "lost"],
+        [103, [1.0, 0.0, 12.0, 0.0, 1.0, 3.0, 0.0, 0.0, 1.0], "relocated"],
+        [104, None, "bridged"],
+    ]
 
 
 def test_round_boxes_marks_primary_side_and_candidates():

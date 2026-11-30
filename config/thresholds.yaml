@@ -37,4 +37,4 @@ pocket_corner_jitter_frac: 0.10 # fraction of each edge of the single corner tha
 id_swap_overlap_frames: 3
 round_gap_s: 2.0
 calibration_min_similarity: 0.8
-review_confidence: 0.7
+review_confidence: 0.55

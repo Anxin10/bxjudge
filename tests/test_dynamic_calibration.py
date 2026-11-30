@@ -450,3 +450,26 @@ def test_fixed_camera_anchor_refresh_rejects_occlusion_and_large_jump():
         s_flat = obj2.update(f, flat if f == 304 else ref)
     assert s_flat.status == "lost" and s_flat.alignment is None
 
+
+def test_fixed_camera_relocates_immediately_with_keypoints_after_impact_slide():
+    ref, c = stadium_scene(size=(640, 360))
+    jumped, truth = stadium_scene(size=(640, 360), shift=(45, -4))
+    fake = FakeLocator(c, _translation(45, -4))
+    policy = load_dynamic_policy()
+    obj = DynamicCalibration(
+        c, ref, 120.0, load_video_policy()["stadium_follow"], policy,
+        keypoint_locator=fake, fixed_camera=True,
+    )
+    for f in range(0, 241):
+        assert obj.update(f, ref).alignment is not None
+    # Heavy impact slides stadium 45 px at f=248: anchor and small-drift refresh fail,
+    # so keypoint_locator re-anchors immediately with zero lost frames.
+    for f in range(241, 257):
+        s = obj.update(f, jumped)
+        assert s.alignment is not None, f"lost at f={f}: {obj.diagnostics[f]}"
+    assert obj.samples[248].status == "relocated"
+    assert obj.segments[-1]["kind"] == "relocated_keypoints"
+    assert mean_boundary_error(
+        warp_calibration(c, obj.samples[256].alignment, c.frame_size, c.name), truth, 640
+    ) < 2.0
+

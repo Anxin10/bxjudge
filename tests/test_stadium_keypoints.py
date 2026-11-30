@@ -358,6 +358,28 @@ def test_find_stadium_prefers_keypoints(tmp_path, synth_model):
     assert zone_error(found.fit.homography, H_VIEW) < 1.0
 
 
+def test_find_stadium_checks_enough_candidates_when_early_frames_are_occluded(tmp_path, synth_model):
+    # Mirrors 20261119_235650: first 4 candidates occluded (no points), 5th and 7th
+    # candidates agree cleanly. Default candidate_frames must reach the 7th candidate.
+    from dataclasses import replace
+    from bxjudge.stadium_finder import load_stadium_finder_config
+
+    _, model = synth_model
+    shipped_cfg = load_stadium_finder_config()
+    cfg = replace(shipped_cfg, work_width=320)
+
+    class LateAgree(_FakeFinder):
+        def predict(self, frame):
+            self.calls += 1
+            return _points(H_VIEW) if self.calls in (5, 7) else None
+
+    clip = write_video(tmp_path / "occluded.mp4", [_frame_for(H_VIEW)] * 120)
+    finder = LateAgree(None, _ref(model))
+    found = find_stadium(clip, model, cfg, keypoints=finder)
+    assert found is not None and found.method == "keypoints"
+    assert finder.calls == 7
+
+
 def _rail_only(tmp_path, cfg, model):
     clip = write_video(tmp_path / "rail.mp4", [_frame_for(H_RAIL)] * 60)
     return clip, find_stadium(clip, model, cfg)

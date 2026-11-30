@@ -245,7 +245,7 @@ class DispatchManager:
         base_judge_run: Path | None = None,
         review_stores: dict[str, Path] | None = None,
         view_runs: list[Path] | None = None,
-        review_confidence: float = 0.8,
+        review_confidence: float = 0.55,
         runner: RunnerFn | None = None,
         rclone_cmd: Callable[[list[str]], subprocess.CompletedProcess[str]] | None = None,
         video_validator: Callable[[Path], bool] | None = None,

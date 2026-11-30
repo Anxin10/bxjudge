@@ -344,8 +344,41 @@ class DynamicCalibration:
         diag["anchor_refreshed_from"] = prev_good_frame
         return refreshed_a, diag
 
+    def _commit_relocation(self, frame, image, candidate, kind, confirmed_frames):
+        """Re-anchor tracking onto ``candidate`` and record a new geometry segment."""
+        moved = warp_calibration(
+            self.c, candidate, self.c.frame_size, self.c.name
+        )
+        self.anchor = StadiumFollower(moved, image.copy(), self.follow_policy)
+        self.anchor.set_foreground_mask(
+            self.temporal.foreground_mask, self.temporal.cfg["min_visible_fraction"]
+        )
+        self.anchor_h = np.array(candidate.homography)
+        self._anchor_frame = frame
+        self.segments.append(
+            {
+                "id": len(self.segments),
+                "start_frame": frame,
+                "kind": kind,
+                "homography": self.anchor_h.tolist(),
+                "confirmed_frames": confirmed_frames,
+                "score": candidate.score,
+            }
+        )
+        self.pending.clear()
+        self._keypoint_frames.clear()
+        self.rejected_at = None
+        self.lost = False
+        self.good_run = 0
+        self._last_good_alignment = candidate
+        self._last_good_frame = frame
+        if self.fixed_camera:
+            self._last_good_image = image.copy()
+
     def _keypoint_candidate(self, image, diagnostic):
         """One keypoint fit as a relocation candidate within the broad global bounds."""
+        if diagnostic["relocation"] is None:
+            diagnostic["relocation"] = {}
         located = self.keypoint_locator.locate(image)
         if located is None:
             diagnostic["relocation"]["keypoints"] = self.keypoint_locator.last_reason
@@ -515,7 +548,25 @@ class DynamicCalibration:
                 a = refreshed_a
                 diagnostic["tracking"] = refreshed_diag
                 diagnostic["reason"] = None
-        if a is not None:
+        if (
+            a is None
+            and self.fixed_camera
+            and not self.lost
+            and self.keypoint_locator is not None
+            and (frame - self.last_keypoint_retry) / self.fps >= max(self.policy["retry_s"], 0.5)
+        ):
+            self.last_keypoint_retry = frame
+            candidate = self._keypoint_candidate(image, diagnostic)
+            if candidate is not None:
+                self._commit_relocation(
+                    frame, image, candidate, "relocated_keypoints", [frame]
+                )
+                a = candidate
+                status = "relocated"
+                diagnostic["reason"] = None
+        if status == "relocated":
+            pass
+        elif a is not None:
             self.pending.clear()
             self.good_run += 1
             if self.lost and self.good_run < self.policy["resume_frames"]:
@@ -575,33 +626,13 @@ class DynamicCalibration:
                     diagnostic["reason"] = "relocation_confirmation_pending"
                     if len(self.pending) >= self.policy["confirmations"]:
                         # This frame alone starts the segment. Earlier failed frames stay unknown.
-                        moved = warp_calibration(
-                            self.c, candidate, self.c.frame_size, self.c.name
+                        kind = (
+                            "relocated_keypoints"
+                            if any(f in self._keypoint_frames for f, _ in self.pending)
+                            else "relocated"
                         )
-                        self.anchor = StadiumFollower(
-                            moved, image.copy(), self.follow_policy
-                        )
-                        self.anchor_h = np.array(candidate.homography)
-                        self._anchor_frame = frame
-                        self.segments.append(
-                            {
-                                "id": len(self.segments),
-                                "start_frame": frame,
-                                "kind": (
-                                    "relocated_keypoints"
-                                    if any(f in self._keypoint_frames for f, _ in self.pending)
-                                    else "relocated"
-                                ),
-                                "homography": self.anchor_h.tolist(),
-                                "confirmed_frames": [f for f, _ in self.pending],
-                                "score": candidate.score,
-                            }
-                        )
-                        self.pending.clear()
-                        self._keypoint_frames.clear()
-                        self.rejected_at = None
-                        self.lost = False
-                        self.good_run = 0
+                        confirmed = [f for f, _ in self.pending]
+                        self._commit_relocation(frame, image, candidate, kind, confirmed)
                         a = candidate
                         status = "relocated"
                         diagnostic["reason"] = None

@@ -7,6 +7,7 @@ advisory_notes:
   - identity_relink_                      # prefix: identity_relink_forced / _colour / ...
   - geometry_window_from_battle_start
   - launch_timing_unknown
+  - launch_release_unobserved
   - calibration_relocated
   - identity_inferred_from_observed_pair
   - identity_recovered_after_merge

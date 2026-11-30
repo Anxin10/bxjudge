@@ -63,7 +63,7 @@ function noteDetail(item){
  return item.code;
 }
 
-let index=null,data=null,cache=new Map(),raf=0,scrubbing=false,autoStop=true;
+let index=null,data=null,cache=new Map(),raf=0,scrubbing=false,autoStop=true,activeGeomKey=null;
 const RATE_KEY='bxjudge.playbackRate', VALID_RATES=[0.25,0.5,1,2,4];
 let currentRate=(()=>{try{const r=Number(localStorage.getItem(RATE_KEY));return VALID_RATES.includes(r)?r:1;}catch{return 1;}})();
 function applyRate(rate){
@@ -164,7 +164,7 @@ function details(d){
  $('detail-kv').innerHTML=[
   ['偵測器',d.detector.kind||'—'],['權重',d.detector.weights||'—'],
   ['場地校正',`${d.calibration.id||'—'} · ${d.calibration.kind||''} ${d.calibration.score!=null?Number(d.calibration.score).toFixed(2):''}`],
-  ['幾何參照',d.geometry.status==='launch_reference'?`固定發射參照 f${d.geometry.sample_frame}；僅在該格顯示，非逐格對位`:'當格沒有可用幾何參照'],
+  ['幾何參照',d.geometry.status==='launch_reference'?(Array.isArray(d.geometry.frames)&&d.geometry.frames.length?`即時逐格追蹤（${d.geometry.frames.length} 筆校正關鍵格；發射參照 f${d.geometry.sample_frame}）`:`固定發射參照 f${d.geometry.sample_frame}；僅在該格顯示，非逐格對位`):'當格沒有可用幾何參照'],
   ['軌跡點',Object.entries(d.tracks).map(([k,v])=>`${k||'未指派'} ${v.length}`).join(' · ')||'無'],
   ['候選框影格',d.boxes.length],
   ['發射／終結',`${d.t_launch!=null?d.t_launch.toFixed(2):'—'}s → ${d.t_end!=null?d.t_end.toFixed(2):'—'}s`]
@@ -272,9 +272,40 @@ function buildRailRingPath(bowlPts,cx,cy,notchAngle){
  return `M ${outer.join(' L ')} Z M ${inner.join(' L ')} Z`;
 }
 
-function renderRefMask(g,d){
+function warpZones(baseZones,h){
+ if(!baseZones||!h)return null;
+ const out={};
+ for(const [name,pts] of Object.entries(baseZones)){
+  const warped=[];
+  for(const [x,y] of pts){
+   const w=h[6]*x+h[7]*y+h[8];
+   if(!w)return null;
+   warped.push([Math.round(((h[0]*x+h[1]*y+h[2])/w)*10)/10,Math.round(((h[3]*x+h[4]*y+h[5])/w)*10)/10]);
+  }
+  out[name]=warped;
+ }
+ return out;
+}
+function liveGeometryAt(d,sourceFrame){
+ const geom=d.geometry;
+ if(!geom||!Array.isArray(geom.frames)||!geom.frames.length||!geom.base_zones)return null;
+ const fs=geom.frames;
+ let lo=0,hi=fs.length-1,ans=-1;
+ while(lo<=hi){
+  const mid=(lo+hi)>>1;
+  if(fs[mid][0]<=sourceFrame){ans=mid;lo=mid+1;}else hi=mid-1;
+ }
+ if(ans<0)return {key:'static',zones:geom.zones,live:false,frame:geom.sample_frame};
+ const entry=fs[ans];
+ if(!entry[1])return {key:`lost:${entry[0]}`,zones:geom.zones,live:false,lost:true,frame:sourceFrame};
+ const warped=warpZones(geom.base_zones,entry[1]);
+ if(!warped)return {key:'static',zones:geom.zones,live:false,frame:geom.sample_frame};
+ return {key:`live:${entry[0]}`,zones:warped,live:true,frame:sourceFrame};
+}
+function renderRefMask(g,d,zonesOverride,captionText){
  const [w,h]=d.coordinate_size;
- const z=(d.geometry&&d.geometry.zones&&d.geometry.zones.battle_area)?{calibrated:true,...d.geometry.zones}:canonicalMaskZones(w,h);
+ const srcZones=zonesOverride||(d.geometry&&d.geometry.zones);
+ const z=(srcZones&&srcZones.battle_area)?{calibrated:true,...srcZones}:canonicalMaskZones(w,h);
  const toPath=pts=>pts.map(([x,y],i)=>`${i?'L':'M'}${x},${y}`).join(' ')+' Z';
  if(z.stadium){
   el('path',{d:`M0,0 H${w} V${h} H0 Z ${toPath(z.stadium)}`,class:'ref-mask-cutout'},g);
@@ -307,11 +338,16 @@ function renderRefMask(g,d){
  if(z.over_right)badge(polyCentroid(z.over_right),'2');
  if(z.xtreme)badge([xx,xy],'3');
  const cap=el('text',{x:w-14,y:h-12,class:'ref-mask-caption'},g);
- cap.textContent=z.calibrated?'參考圖遮罩（依發射參照幾何投射，非逐格對位）':'參考圖遮罩（標準正射示意，本回合無可用場地幾何）';
+ cap.textContent=captionText||(z.calibrated?'參考圖遮罩（依發射參照幾何投射，非逐格對位）':'參考圖遮罩（標準正射示意，本回合無可用場地幾何）');
+}
+
+function renderZonePolygons(zonesEl,zonesObj){
+ zonesEl.innerHTML='';
+ for(const [name,pts] of Object.entries(zonesObj||{}))el('polygon',{points:pts.map(p=>p.join(',')).join(' '),class:`ov-zone ${name}`},zonesEl);
 }
 
 function setupOverlay(d){
- const svg=$('overlay');svg.innerHTML='';
+ const svg=$('overlay');svg.innerHTML='';activeGeomKey=null;
  const [w,h]=d.coordinate_size;svg.setAttribute('viewBox',`0 0 ${w} ${h}`);svg.setAttribute('preserveAspectRatio','xMidYMid meet');
  const defs=el('defs',{},svg);
  const pat=el('pattern',{id:'hatch',width:'8',height:'8',patternUnits:'userSpaceOnUse',patternTransform:'rotate(45)'},defs);
@@ -321,7 +357,7 @@ function setupOverlay(d){
  const mask=el('g',{id:'g-ref-mask'},svg);
  renderRefMask(mask,d);
  const zones=el('g',{id:'g-zones'},svg);
- for(const [name,pts] of Object.entries(d.geometry.zones||{}))el('polygon',{points:pts.map(p=>p.join(',')).join(' '),class:`ov-zone ${name}`},zones);
+ renderZonePolygons(zones,d.geometry.zones);
  el('g',{id:'g-trails'},svg);el('g',{id:'g-boxes'},svg);
 }
 
@@ -348,11 +384,23 @@ function trailSegments(tracks,t){
 function draw(){
  if(!data)return;
  const d=data,t=$('video').currentTime-(d.media_offset||0);
- $('clock').textContent=`${t.toFixed(2)}s · f${Math.round(t*d.fps)}`;
+ const sourceFrame=Math.round(t*d.fps);
+ $('clock').textContent=`${t.toFixed(2)}s · f${sourceFrame}`;
  syncScrubber();
- const trails=$('g-trails'),boxes=$('g-boxes'),refMask=$('g-ref-mask'),maskToggle=$('show-ref-mask');trails.innerHTML='';boxes.innerHTML='';
+ const trails=$('g-trails'),boxes=$('g-boxes'),refMask=$('g-ref-mask'),zonesEl=$('g-zones'),maskToggle=$('show-ref-mask');trails.innerHTML='';boxes.innerHTML='';
+ const liveGeom=liveGeometryAt(d,sourceFrame);
+ if(liveGeom&&refMask&&zonesEl){
+  if(activeGeomKey!==liveGeom.key){
+   activeGeomKey=liveGeom.key;
+   refMask.innerHTML='';
+   const cap=liveGeom.live?'參考圖遮罩（即時逐格場地追蹤）':(liveGeom.lost?'參考圖遮罩（本格幾何暫失，沿用發射參照）':'參考圖遮罩（依發射參照幾何投射，非逐格對位）');
+   renderRefMask(refMask,d,liveGeom.zones,cap);
+   renderZonePolygons(zonesEl,liveGeom.zones);
+  }
+ }
  if(refMask)refMask.style.display=(!maskToggle||maskToggle.checked)?'':'none';
- $('g-zones').style.display=$('show-zones').checked&&d.geometry.status==='launch_reference'&&Math.round(t*d.fps)===d.geometry.sample_frame?'':'none';
+ const hasLiveFrames=Boolean(liveGeom&&liveGeom.live);
+ zonesEl.style.display=$('show-zones').checked&&d.geometry.status==='launch_reference'&&(hasLiveFrames||sourceFrame===d.geometry.sample_frame)?'':'none';
  if($('show-trails').checked)for(const seg of trailSegments(d.tracks,t)){
   if(seg.points.length>1)el('polyline',{points:seg.points.map(p=>`${p[1]},${p[2]}`).join(' '),class:`ov-trail ${seg.side||'unknown'}`},trails);
  }

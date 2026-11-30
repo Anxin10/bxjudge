@@ -97,9 +97,13 @@ def track_gap_confidence_factor(gap_s: float, policy: dict, base_factor: float) 
     return 1.0 - (1.0 - float(base_factor)) * frac
 
 
-def longest_gap_frames(frames, until=None) -> int:
-    """Longest run of missing frames between observations (up to ``until``)."""
-    seen = sorted(f for f in set(frames) if until is None or f <= until)
+def longest_gap_frames(frames, until=None, *, since=None) -> int:
+    """Longest run of missing frames between observations in ``[since, until]``."""
+    seen = sorted(
+        f
+        for f in set(frames)
+        if (since is None or f >= since) and (until is None or f <= until)
+    )
     return max((b - a - 1 for a, b in zip(seen, seen[1:])), default=0)
 
 
@@ -107,13 +111,19 @@ def track_gap_seconds(
     frames_by_side: Mapping[str, Iterable[int]],
     until: int | None,
     fps: float,
+    *,
+    since: int | None = None,
 ) -> dict[str, float]:
-    """Longest internal unobserved gap in seconds per side (only sides with >=2 frames)."""
+    """Longest internal unobserved gap in seconds per side in ``[since, until]``."""
     if not math.isfinite(fps) or fps <= 0:
         return {}
     out: dict[str, float] = {}
     for side, frames in frames_by_side.items():
-        seen = sorted(f for f in set(frames) if until is None or f <= until)
+        seen = sorted(
+            f
+            for f in set(frames)
+            if (since is None or f >= since) and (until is None or f <= until)
+        )
         if len(seen) >= 2:
             gap_frames = max((b - a - 1 for a, b in zip(seen, seen[1:])), default=0)
             out[side] = gap_frames / fps
@@ -125,11 +135,46 @@ def brief_track_gap_sides(
     until: int | None,
     fps: float,
     policy: dict,
+    *,
+    since: int | None = None,
 ) -> set[str]:
-    """Sides whose longest pre-finish gap is <= ``track_gap_penalty_min_s``."""
+    """Sides whose longest battle-window gap is <= ``track_gap_penalty_min_s``."""
     min_s = float(policy["track_gap_penalty_min_s"])
     return {
         side
-        for side, gap_s in track_gap_seconds(frames_by_side, until, fps).items()
+        for side, gap_s in track_gap_seconds(
+            frames_by_side, until, fps, since=since
+        ).items()
         if gap_s <= min_s
     }
+
+
+def has_blocking_unknown(
+    launch_touch: Mapping[str, str],
+    air_collision: str,
+    spin: Mapping[str, str],
+    finish_kind: str | None,
+    *,
+    review_policy: dict | None = None,
+) -> bool:
+    """Whether unknown launch or spin metadata forces manual review.
+
+    With E13 disabled (``review_policy is None``), any unknown launch touch,
+    ``maybe`` air collision, or unknown spin direction forces review. With E13
+    enabled:
+    - unobserved launch details (``touch == 'unknown'`` or ``air_collision == 'maybe'``)
+      do not independently force review when ``launch_timing_unknown`` is advisory;
+    - unknown spin direction only forces review for ``spin`` finishes (pocket and
+      burst finishes do not rely on spin direction).
+    """
+    launch_unknown = (
+        any(v == "unknown" for v in launch_touch.values())
+        or air_collision == "maybe"
+    )
+    spin_unknown = "unknown" in spin.values()
+    if review_policy is None:
+        return launch_unknown or spin_unknown
+    launch_advisory = is_advisory("launch_timing_unknown", review_policy["advisory_notes"])
+    if launch_unknown and not launch_advisory:
+        return True
+    return spin_unknown and finish_kind == "spin"

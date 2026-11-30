@@ -9,7 +9,7 @@ from bxjudge.config import Thresholds, load_thresholds
 def test_load_default_thresholds():
     t = load_thresholds()
     assert t.fps_default == 60 and isinstance(t.fps_default, int)
-    assert t.review_confidence == 0.7
+    assert t.review_confidence == 0.55
     assert t.decode_hwaccel == "cuda"
     assert t.shake_px == 2.0
 
