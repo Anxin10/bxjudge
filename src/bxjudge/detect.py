@@ -61,6 +61,11 @@ class RFDETRDetector:
             if artifact is None
             else {"backend": "tensorrt", **artifact}
         )
+        self.batch_size = (
+            int(artifact["max_batch_size"])
+            if artifact is not None and artifact.get("dynamic_batch") is True
+            else 1
+        )
         disable_uploads()
         from rfdetr import RFDETRNano
 
@@ -77,18 +82,24 @@ class RFDETRDetector:
             from .tensorrt import attach_tensorrt
 
             attach_tensorrt(self.model, artifact, cfg["device"])
-
-    def __call__(self, frame: np.ndarray, frame_idx: int) -> list[Detection]:
-        _check_frame(frame, frame_idx)
-        # RF-DETR predict documents RGB; decoder frames are BGR.
-        result = self.model.predict(
-            cv2.cvtColor(frame, cv2.COLOR_BGR2RGB),
-            threshold=self.conf,
-            include_source_image=False,
-            # RF-DETR's native preprocessing resizes to an explicit H/W square,
-            # independently of the checkpoint's training resolution.
-            shape=(self.inference_long_edge, self.inference_long_edge),
+        self._fast_trt_ready = (
+            artifact is not None
+            and artifact.get("dynamic_batch") is True
+            and hasattr(self.model, "means")
+            and hasattr(self.model, "stds")
+            and hasattr(getattr(self.model, "model", None), "inference_model")
+            and hasattr(getattr(self.model, "model", None), "postprocess")
         )
+        self._mean_t = None
+        self._std_t = None
+        if self._fast_trt_ready:
+            import torch
+
+            dev = self.model.model.device
+            self._mean_t = torch.tensor(self.model.means, device=dev, dtype=torch.float32).view(1, 3, 1, 1)
+            self._std_t = torch.tensor(self.model.stds, device=dev, dtype=torch.float32).view(1, 3, 1, 1)
+
+    def _decode_result(self, result, frame_idx: int) -> list[Detection]:
         detections = []
         for box, score, cid in zip(
             result.xyxy, result.confidence, result.class_id, strict=True
@@ -105,6 +116,84 @@ class RFDETRDetector:
                 )
             )
         return detections
+
+    def __call__(self, frame: np.ndarray, frame_idx: int) -> list[Detection]:
+        _check_frame(frame, frame_idx)
+        # RF-DETR predict documents RGB; decoder frames are BGR.
+        result = self.model.predict(
+            cv2.cvtColor(frame, cv2.COLOR_BGR2RGB),
+            threshold=self.conf,
+            include_source_image=False,
+            # RF-DETR's native preprocessing resizes to an explicit H/W square,
+            # independently of the checkpoint's training resolution.
+            shape=(self.inference_long_edge, self.inference_long_edge),
+        )
+        return self._decode_result(result, frame_idx)
+
+    def predict_batch(
+        self, frames: list[np.ndarray], frame_indices: list[int]
+    ) -> list[list[Detection]]:
+        if len(frames) != len(frame_indices):
+            raise ValueError("frames and frame_indices must have the same length")
+        if not frames:
+            return []
+        if len(frames) == 1:
+            return [self(frames[0], frame_indices[0])]
+        for frame, fidx in zip(frames, frame_indices, strict=True):
+            _check_frame(frame, fidx)
+        if self._fast_trt_ready and len({f.shape[:2] for f in frames}) == 1:
+            import torch
+            import torch.nn.functional as F
+
+            h, w = frames[0].shape[:2]
+            dev = self.model.model.device
+            edge = self.inference_long_edge
+            with torch.inference_mode():
+                x = torch.from_numpy(np.stack(frames, axis=0)).pin_memory().to(dev, non_blocking=True)
+                x = x.flip(-1).permute(0, 3, 1, 2).float().mul_(1.0 / 255.0)
+                x = F.interpolate(
+                    x, size=(edge, edge), mode="bilinear", align_corners=False, antialias=False
+                )
+                x = (x - self._mean_t) / self._std_t
+                dets, labels = self.model.model.inference_model(x)
+                target_sizes = torch.tensor([(h, w)] * len(frames), device=dev, dtype=torch.long)
+                raw_results = self.model.model.postprocess(
+                    {"pred_boxes": dets, "pred_logits": labels}, target_sizes=target_sizes
+                )
+            out: list[list[Detection]] = []
+            for res, fidx in zip(raw_results, frame_indices, strict=True):
+                scores = res["scores"].cpu().numpy()
+                cids = res["labels"].cpu().numpy()
+                boxes = res["boxes"].cpu().numpy()
+                frame_dets: list[Detection] = []
+                for box, score, cid in zip(boxes, scores, cids, strict=True):
+                    if float(score) < self.conf or int(cid) == len(CLASSES):
+                        continue
+                    if not 0 <= int(cid) < len(CLASSES):
+                        raise ValueError(f"unexpected RF-DETR class slot: {cid}")
+                    frame_dets.append(
+                        Detection(
+                            fidx,
+                            CLASSES[int(cid)],
+                            tuple(map(float, box)),
+                            float(score),
+                        )
+                    )
+                out.append(frame_dets)
+            return out
+        rgb_frames = [cv2.cvtColor(frame, cv2.COLOR_BGR2RGB) for frame in frames]
+        results = self.model.predict(
+            rgb_frames,
+            threshold=self.conf,
+            include_source_image=False,
+            shape=(self.inference_long_edge, self.inference_long_edge),
+        )
+        if not isinstance(results, list):
+            results = [results]
+        return [
+            self._decode_result(res, fidx)
+            for res, fidx in zip(results, frame_indices, strict=True)
+        ]
 
 
 class YOLODetector:

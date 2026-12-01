@@ -474,3 +474,27 @@ def test_export_selects_configured_cuda_device(tmp_path, monkeypatch):
         lambda *a, **kw: SimpleNamespace(model=SimpleNamespace(export=export)),
     )
     module.export_rfdetr_trt(weights, output, detection_config=config)
+
+
+def test_dynamic_batch_manifest_is_accepted_and_validated(artifact):
+    from bxjudge.tensorrt import load_trt_manifest
+
+    path, weights, _, data = artifact
+    data["dynamic_batch"] = True
+    data["max_batch_size"] = 8
+    path.write_text(json.dumps(data))
+    record = load_trt_manifest(path, weights, 1280)
+    assert record["dynamic_batch"] is True
+    assert record["max_batch_size"] == 8
+
+    for bad in (
+        {"dynamic_batch": False, "max_batch_size": 8},
+        {"dynamic_batch": True, "max_batch_size": 1},
+        {"dynamic_batch": True},
+        {"max_batch_size": 8},
+    ):
+        broken = {k: v for k, v in data.items() if k not in ("dynamic_batch", "max_batch_size")}
+        broken.update(bad)
+        path.write_text(json.dumps(broken))
+        with pytest.raises(ValueError, match="dynamic_batch"):
+            load_trt_manifest(path, weights, 1280)

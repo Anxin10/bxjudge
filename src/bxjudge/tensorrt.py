@@ -24,6 +24,7 @@ _MANIFEST_KEYS = {
     "gpu_name",
     "compute_capability",
 }
+_OPTIONAL_MANIFEST_KEYS = {"dynamic_batch", "max_batch_size"}
 
 
 def sha256(path: Path) -> str:
@@ -35,8 +36,22 @@ def load_trt_manifest(path: Path, weights: Path, long_edge: int) -> dict:
     """Verify the checkpoint and engine bytes before loading either as a TensorRT model."""
     path = Path(path).expanduser().resolve()
     data = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(data, dict) or set(data) != _MANIFEST_KEYS:
+    if (
+        not isinstance(data, dict)
+        or not _MANIFEST_KEYS.issubset(data)
+        or not set(data).issubset(_MANIFEST_KEYS | _OPTIONAL_MANIFEST_KEYS)
+    ):
         raise ValueError(f"{path}: incomplete or unknown TensorRT manifest fields")
+    has_dyn = "dynamic_batch" in data or "max_batch_size" in data
+    if has_dyn:
+        if (
+            data.get("dynamic_batch") is not True
+            or type(data.get("max_batch_size")) is not int
+            or data["max_batch_size"] < 2
+        ):
+            raise ValueError(
+                f"{path}: dynamic_batch manifest requires dynamic_batch=true and max_batch_size>=2"
+            )
     for key in ("engine", "tensorrt_version", "rfdetr_version", "gpu_name"):
         if not isinstance(data[key], str) or not data[key].strip():
             raise ValueError(f"{path}: invalid {key}")
@@ -109,15 +124,20 @@ def attach_tensorrt(model, artifact: dict, device: str) -> None:
         raise ValueError("unexpected RF-DETR TensorRT input/output names")
     binding = runner.bindings["input"]
     boxes, logits = runner.bindings["dets"].shape, runner.bindings["labels"].shape
+    is_dynamic = artifact.get("dynamic_batch") is True
+    max_b = int(artifact.get("max_batch_size", 1)) if is_dynamic else 1
+    valid_b = {-1, 1, max_b} if is_dynamic else {1}
     if (
-        tuple(binding.shape) != (1, 3, edge, edge)
+        len(binding.shape) != 4
+        or binding.shape[0] not in valid_b
+        or tuple(binding.shape[1:]) != (3, edge, edge)
         or binding.dtype != np.float32
         or runner.bindings["dets"].dtype != np.float32
         or runner.bindings["labels"].dtype != np.float32
         or len(boxes) != 3
         or len(logits) != 3
-        or boxes[0] != 1
-        or logits[0] != 1
+        or boxes[0] not in valid_b
+        or logits[0] not in valid_b
         or boxes[1] != logits[1]
         or boxes[2] != 4
         or logits[2] != len(CLASSES) + 1
@@ -130,6 +150,8 @@ def attach_tensorrt(model, artifact: dict, device: str) -> None:
             batch = batch.contiguous()
             torch.cuda.current_stream(device).synchronize()
             values = runner({"input": batch})
+            if is_dynamic:
+                return values["dets"].clone(), values["labels"].clone()
             return values["dets"], values["labels"]
 
     model.inference(compile=False, dtype=torch.float32)
@@ -154,9 +176,12 @@ def export_rfdetr_trt(
     @config_loader
     def read_settings(path):
         settings = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+        req = {"fp16", "batch_size", "opset_version"}
+        opt = {"dynamic_batch", "max_batch_size"}
         if (
             not isinstance(settings, dict)
-            or set(settings) != {"fp16", "batch_size", "opset_version"}
+            or not req.issubset(settings)
+            or not set(settings).issubset(req | opt)
             or settings["fp16"] is not True
             or type(settings["batch_size"]) is not int
             or settings["batch_size"] != 1
@@ -166,6 +191,15 @@ def export_rfdetr_trt(
             raise ValueError(
                 f"{path}: expected FP16, batch 1, positive integer opset_version"
             )
+        if "dynamic_batch" in settings or "max_batch_size" in settings:
+            if (
+                settings.get("dynamic_batch") is not True
+                or type(settings.get("max_batch_size")) is not int
+                or settings["max_batch_size"] < 2
+            ):
+                raise ValueError(
+                    f"{path}: dynamic_batch requires dynamic_batch=true and max_batch_size>=2"
+                )
         return settings
 
     settings = read_settings(policy)

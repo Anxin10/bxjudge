@@ -195,8 +195,8 @@ class KeypointFinder:
                    reference or load_keypoint_reference(), min_conf=cfg.keypoint_min_conf,
                    max_spread_px=cfg.keypoint_max_spread_px, device=device)
 
-    def _one(self, model, image: np.ndarray) -> np.ndarray | None:
-        r = model.predict(image, imgsz=self.imgsz, device=self.device, verbose=False)[0]
+    @staticmethod
+    def _extract(r) -> np.ndarray | None:
         if r.boxes is None or len(r.boxes) == 0 or r.keypoints is None:
             return None
         i = int(r.boxes.conf.argmax())
@@ -204,19 +204,51 @@ class KeypointFinder:
         conf = r.keypoints.conf[i].cpu().numpy().astype(np.float64)
         return np.c_[xy, conf]
 
+    def _one(self, model, image: np.ndarray) -> np.ndarray | None:
+        r = model.predict(image, imgsz=self.imgsz, device=self.device, verbose=False)[0]
+        return self._extract(r)
+
+    def predict_batch(self, frames: list[np.ndarray]) -> list[np.ndarray | None]:
+        """Batched keypoint prediction across ``frames`` (4 GPU calls total instead of 8*N)."""
+        if not frames:
+            return []
+        batch_inputs: list[np.ndarray] = []
+        widths: list[int] = []
+        long_edges: list[int] = []
+        for raw in frames:
+            f = np.ascontiguousarray(raw)
+            batch_inputs.append(f)
+            batch_inputs.append(np.ascontiguousarray(f[:, ::-1]))
+            widths.append(f.shape[1])
+            long_edges.append(max(f.shape[:2]))
+
+        directs: list[list[np.ndarray]] = [[] for _ in frames]
+        flippeds: list[list[np.ndarray]] = [[] for _ in frames]
+        for m in self.models:
+            results = m.predict(batch_inputs, imgsz=self.imgsz, device=self.device, verbose=False)
+            for idx in range(len(frames)):
+                p = self._extract(results[2 * idx])
+                if p is not None:
+                    directs[idx].append(p)
+                q = self._extract(results[2 * idx + 1])
+                if q is not None:
+                    flippeds[idx].append(q)
+
+        out: list[np.ndarray | None] = []
+        for idx in range(len(frames)):
+            spread = self.max_spread_px * long_edges[idx] / _INFER_LONG_EDGE
+            out.append(
+                merge_flipped(
+                    directs[idx],
+                    flippeds[idx],
+                    widths[idx],
+                    min_conf=self.min_conf,
+                    max_spread=spread,
+                )
+            )
+        return out
+
     def predict(self, frame: np.ndarray) -> np.ndarray | None:
         """(10, 3) [x, y, confidence] in ``frame`` px (BGR image), ``KEYPOINTS`` order, or
         ``None`` when no model sees a stadium."""
-        frame = np.ascontiguousarray(frame)
-        mirror = np.ascontiguousarray(frame[:, ::-1])
-        direct, flipped = [], []
-        for m in self.models:
-            p = self._one(m, frame)
-            if p is not None:
-                direct.append(p)
-            q = self._one(m, mirror)
-            if q is not None:
-                flipped.append(q)
-        spread = self.max_spread_px * max(frame.shape[:2]) / _INFER_LONG_EDGE
-        return merge_flipped(direct, flipped, frame.shape[1], min_conf=self.min_conf,
-                             max_spread=spread)
+        return self.predict_batch([frame])[0]

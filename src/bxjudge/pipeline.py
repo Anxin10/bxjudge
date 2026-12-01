@@ -468,13 +468,45 @@ def judge_video(
 
             frame_detections = {}
 
+            def _record_detections(image, detections):
+                for d in detections:
+                    if d.cls == "bey" and d.score >= evidence_confidence:
+                        if two_policy is not None:
+                            appearances[(d.frame,tuple(d.box))]=appearance_descriptor(image,d.box,two_policy['appearance_bins'])
+                        crop = _crop(image, d.box)
+                        if crop is not None:
+                            crops[(d.frame, tuple(d.box))] = crop
+                return detections
+
             def detected():
                 # Raw motion always uses untouched source pixels. Its producer can
                 # prepare the next frame while this worker detects the current one.
+                det_batch = int(getattr(detector, "batch_size", 1))
+                use_batch = det_batch > 1 and hasattr(detector, "predict_batch")
                 with prefetched(measured(), cancelled=cancelled) as raw_frames:
-                    for f, image in raw_frames:
-                        frame_detections[f] = detecting(image, f)
-                        yield f, image
+                    if not use_batch:
+                        for f, image in raw_frames:
+                            frame_detections[f] = detecting(image, f)
+                            yield f, image
+                    else:
+                        buf: list[tuple[int, np.ndarray]] = []
+                        for f, image in raw_frames:
+                            buf.append((f, image))
+                            if len(buf) >= det_batch:
+                                batch_dets = detector.predict_batch(
+                                    [im for _, im in buf], [fi for fi, _ in buf]
+                                )
+                                for (fi, im), dets in zip(buf, batch_dets, strict=True):
+                                    frame_detections[fi] = _record_detections(im, dets)
+                                    yield fi, im
+                                buf.clear()
+                        if buf:
+                            batch_dets = detector.predict_batch(
+                                [im for _, im in buf], [fi for fi, _ in buf]
+                            )
+                            for (fi, im), dets in zip(buf, batch_dets, strict=True):
+                                frame_detections[fi] = _record_detections(im, dets)
+                                yield fi, im
 
             def aligned():
                 # Detection runs one stage ahead: the foreground mask still uses
@@ -486,15 +518,7 @@ def judge_video(
                         yield f, image
 
             def detecting(image, f):
-                detections = detector(image, f)
-                for d in detections:
-                    if d.cls == "bey" and d.score >= evidence_confidence:
-                        if two_policy is not None:
-                            appearances[(d.frame,tuple(d.box))]=appearance_descriptor(image,d.box,two_policy['appearance_bins'])
-                        crop = _crop(image, d.box)
-                        if crop is not None:
-                            crops[(d.frame, tuple(d.box))] = crop
-                return detections
+                return _record_detections(image, detector(image, f))
 
             prepared = aligned() if geometry is not None else measured()
             with prefetched(prepared, cancelled=cancelled) as prepared_frames:

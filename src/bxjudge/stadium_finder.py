@@ -1257,35 +1257,52 @@ def _find_in_window(video, model, cfg, acfg, fps, start, *, hwaccel, keypoints,
         # A reference for another model is a setup error: raise, do not fall back silently.
         check_keypoint_reference(keypoints.reference, model)
         kfits: list[tuple[int, np.ndarray, StadiumFit, np.ndarray]] = []
-        for pixels, idx, frame, mask in samples[:cfg.candidate_frames]:
-            if pixels == 0:
+        valid_candidates = []
+        for item in samples[:cfg.candidate_frames]:
+            if item[0] == 0:
                 break
-            try:
-                pts = keypoints.predict(frame)
-                fit = (None if pts is None
-                       else fit_from_keypoints(pts, keypoints.reference, mask, model, cfg))
-            except (RuntimeError, ValueError, MemoryError, cv2.error) as e:
-                # One frame's inference or fit failed: skip it, the rail path still runs.
-                _log.warning("%s frame %d: keypoint fit failed: %s: %s", Path(video).name, idx,
-                             type(e).__name__, e)
-                if keypoint_errors is not None:
-                    keypoint_errors.append(f"frame {idx}: {type(e).__name__}: {e}")
-                continue
-            if fit is None:
-                continue
-            if keypoint_fits is not None:
-                keypoint_fits.append((idx, frame, fit))
-            zones = _zones(model, fit)
-            kfits.append((idx, frame, fit, zones))
-            agree = [f for f in kfits if float(np.linalg.norm(f[3] - zones, axis=1).mean())
-                     * (_REF_LONG_EDGE / max(frame.shape[:2])) <= cfg.keypoint_agreement_px]
-            if len(agree) >= 2:
-                idx, frame, fit, _ = min(
-                    agree,
-                    key=lambda f: (f[2].keypoint_inliers < cfg.keypoint_min_inliers,
-                                   f[2].keypoint_error_px, f[0]),
-                )
-                return found(idx, frame, fit, len(agree), "keypoints")
+            valid_candidates.append(item)
+        use_batch = hasattr(keypoints, "predict_batch")
+        chunk_size = 2 if use_batch else 1
+        for start in range(0, len(valid_candidates), chunk_size):
+            chunk = valid_candidates[start:start + chunk_size]
+            batch_pts: list[np.ndarray | None] | None = None
+            if use_batch and len(chunk) > 1:
+                try:
+                    batch_pts = keypoints.predict_batch([c[2] for c in chunk])
+                except (RuntimeError, ValueError, MemoryError, cv2.error):
+                    batch_pts = None
+            for offset, (_pixels, idx, frame, mask) in enumerate(chunk):
+                try:
+                    pts = (
+                        batch_pts[offset]
+                        if batch_pts is not None
+                        else keypoints.predict(frame)
+                    )
+                    fit = (None if pts is None
+                           else fit_from_keypoints(pts, keypoints.reference, mask, model, cfg))
+                except (RuntimeError, ValueError, MemoryError, cv2.error) as e:
+                    # One frame's inference or fit failed: skip it, the rail path still runs.
+                    _log.warning("%s frame %d: keypoint fit failed: %s: %s", Path(video).name, idx,
+                                 type(e).__name__, e)
+                    if keypoint_errors is not None:
+                        keypoint_errors.append(f"frame {idx}: {type(e).__name__}: {e}")
+                    continue
+                if fit is None:
+                    continue
+                if keypoint_fits is not None:
+                    keypoint_fits.append((idx, frame, fit))
+                zones = _zones(model, fit)
+                kfits.append((idx, frame, fit, zones))
+                agree = [f for f in kfits if float(np.linalg.norm(f[3] - zones, axis=1).mean())
+                         * (_REF_LONG_EDGE / max(frame.shape[:2])) <= cfg.keypoint_agreement_px]
+                if len(agree) >= 2:
+                    idx, frame, fit, _ = min(
+                        agree,
+                        key=lambda f: (f[2].keypoint_inliers < cfg.keypoint_min_inliers,
+                                       f[2].keypoint_error_px, f[0]),
+                    )
+                    return found(idx, frame, fit, len(agree), "keypoints")
     fits: list[tuple[int, np.ndarray, StadiumFit, np.ndarray]] = []
     for pixels, idx, frame, mask in samples[:cfg.candidate_frames]:
         if pixels == 0:
