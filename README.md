@@ -13,27 +13,18 @@ Beyblade X 比賽影片的本機 AI 裁判（Local AI referee for Beyblade X mat
 
 ## 演示短片（專案成果）
 
-以下短片由近期 `all_on` 測試批次裁減至終結時間點前後約 5.5 秒（原始 MP4 與 `metadata.json` 存放於 [`demo-verdicts`](https://github.com/Anxin10/bxjudge/tree/demo-verdicts) 分支）：
+以下短片由近期 `all_on` 測試批次裁減至終結時間點前後約 5.5 秒，獨立存放於 [`demo-verdicts`](https://github.com/Anxin10/bxjudge/tree/demo-verdicts) 分支：
 
-### 成功判決（[`success/`](https://github.com/Anxin10/bxjudge/tree/demo-verdicts/success)）
-
-| `20261119_235715` R1 (`xtreme / B`, conf `0.92`) | `20261119_235507` R1 (`spin / B`, conf `0.93`) |
-| --- | --- |
-| ![20261119_235715_r1_xtreme_B](https://raw.githubusercontent.com/Anxin10/bxjudge/demo-verdicts/success/20261119_235715_r1_xtreme_B.gif)<br>[MP4 (`2.81s–8.31s`)](https://github.com/Anxin10/bxjudge/blob/demo-verdicts/success/20261119_235715_r1_xtreme_B.mp4) | ![20261119_235507_r1_spin_B](https://raw.githubusercontent.com/Anxin10/bxjudge/demo-verdicts/success/20261119_235507_r1_spin_B.gif)<br>[MP4 (`20.67s–26.17s`)](https://github.com/Anxin10/bxjudge/blob/demo-verdicts/success/20261119_235507_r1_spin_B.mp4) |
-
-| `20261119_201809` R1 (`over / X`, conf `0.57`) | `20261119_201843` R2 (`spin / B`, conf `0.72`) |
-| --- | --- |
-| ![20261119_201809_r1_over_X](https://raw.githubusercontent.com/Anxin10/bxjudge/demo-verdicts/success/20261119_201809_r1_over_X.gif)<br>[MP4 (`3.93s–9.43s`)](https://github.com/Anxin10/bxjudge/blob/demo-verdicts/success/20261119_201809_r1_over_X.mp4) | ![20261119_201843_r2_spin_B](https://raw.githubusercontent.com/Anxin10/bxjudge/demo-verdicts/success/20261119_201843_r2_spin_B.gif)<br>[MP4 (`7.49s–12.99s`)](https://github.com/Anxin10/bxjudge/blob/demo-verdicts/success/20261119_201843_r2_spin_B.mp4) |
-
-### 失敗／未判定（[`failed/`](https://github.com/Anxin10/bxjudge/tree/demo-verdicts/failed)）
-
-| `20261119_235318` R1（未判定） | `20261119_235401` R1（未判定） |
-| --- | --- |
-| ![20261119_235318_r1_undetermined](https://raw.githubusercontent.com/Anxin10/bxjudge/demo-verdicts/failed/20261119_235318_r1_undetermined.gif)<br>[MP4 (`20.00s–25.50s`)](https://github.com/Anxin10/bxjudge/blob/demo-verdicts/failed/20261119_235318_r1_undetermined.mp4) | ![20261119_235401_r1_undetermined](https://raw.githubusercontent.com/Anxin10/bxjudge/demo-verdicts/failed/20261119_235401_r1_undetermined.gif)<br>[MP4 (`39.36s–44.86s`)](https://github.com/Anxin10/bxjudge/blob/demo-verdicts/failed/20261119_235401_r1_undetermined.mp4) |
-
-| `20261119_235650` R1（未判定） | `20261118_015548` R2（未判定） |
-| --- | --- |
-| ![20261119_235650_r1_undetermined](https://raw.githubusercontent.com/Anxin10/bxjudge/demo-verdicts/failed/20261119_235650_r1_undetermined.gif)<br>[MP4 (`7.83s–13.33s`)](https://github.com/Anxin10/bxjudge/blob/demo-verdicts/failed/20261119_235650_r1_undetermined.mp4) | ![20261118_015548_r2_undetermined](https://raw.githubusercontent.com/Anxin10/bxjudge/demo-verdicts/failed/20261118_015548_r2_undetermined.gif)<br>[MP4 (`11.41s–16.91s`)](https://github.com/Anxin10/bxjudge/blob/demo-verdicts/failed/20261118_015548_r2_undetermined.mp4) |
+- **成功判決**（[`success/`](https://github.com/Anxin10/bxjudge/tree/demo-verdicts/success)）
+  - [`20261119_235715_r1_xtreme_B.mp4`](https://github.com/Anxin10/bxjudge/blob/demo-verdicts/success/20261119_235715_r1_xtreme_B.mp4) — `xtreme` / 勝方 `B`（conf `0.92`，`2.81s–8.31s`）
+  - [`20261119_235507_r1_spin_B.mp4`](https://github.com/Anxin10/bxjudge/blob/demo-verdicts/success/20261119_235507_r1_spin_B.mp4) — `spin` / 勝方 `B`（conf `0.93`，`20.67s–26.17s`）
+  - [`20261119_201809_r1_over_X.mp4`](https://github.com/Anxin10/bxjudge/blob/demo-verdicts/success/20261119_201809_r1_over_X.mp4) — `over` / 勝方 `X`（conf `0.57`，`3.93s–9.43s`）
+  - [`20261119_201843_r2_spin_B.mp4`](https://github.com/Anxin10/bxjudge/blob/demo-verdicts/success/20261119_201843_r2_spin_B.mp4) — `spin` / 勝方 `B`（conf `0.72`，`7.49s–12.99s`）
+- **失敗／未判定（交由人工覆核）**（[`failed/`](https://github.com/Anxin10/bxjudge/tree/demo-verdicts/failed)）
+  - [`20261119_235318_r1_undetermined.mp4`](https://github.com/Anxin10/bxjudge/blob/demo-verdicts/failed/20261119_235318_r1_undetermined.mp4)（`20.00s–25.50s`）
+  - [`20261119_235401_r1_undetermined.mp4`](https://github.com/Anxin10/bxjudge/blob/demo-verdicts/failed/20261119_235401_r1_undetermined.mp4)（`39.36s–44.86s`）
+  - [`20261119_235650_r1_undetermined.mp4`](https://github.com/Anxin10/bxjudge/blob/demo-verdicts/failed/20261119_235650_r1_undetermined.mp4)（`7.83s–13.33s`）
+  - [`20261118_015548_r2_undetermined.mp4`](https://github.com/Anxin10/bxjudge/blob/demo-verdicts/failed/20261118_015548_r2_undetermined.mp4)（`11.41s–16.91s`）
 
 ## 資料與隱私
 
