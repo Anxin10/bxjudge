@@ -71,16 +71,23 @@
 
 | 模型 / 用途 | 狀態 | 資料集規模與類別 | 實測指標 | 混淆矩陣 |
 | --- | --- | --- | --- | --- |
-| **RF-DETR Nano (`colab-nano-b8x2-e100`)**<br>陀螺／發射器偵測（TRT 部署） | **現役預設** (`selected.json`) | `dataset-v7-120fps-clean-20261129`<br>Train **1,087** 張（1,874 框）／Val **65** 張（109 框）／Test **68** 張（130 框）<br>類別：`bey`、`bey_part`、`launcher` | `120fps_val`（92 張，排除驗收片）：<br>`mAP50:95` **0.6058** · `bey F1` **0.941** · `launcher F1` **0.857** · `launcher Recall` **0.909** | 該 checkpoint 尚未單獨產出；見下方歷代評估圖 |
+| **RF-DETR Nano (`colab-nano-b8x2-e100`)**<br>陀螺／發射器偵測（TRT 部署） | **現役預設** (`selected.json`) | `dataset-v7-120fps-clean-20261129`<br>Train **1,087** 張（1,874 框）／Val **65** 張（109 框）／Test **68** 張（130 框）<br>類別：`bey`、`bey_part`、`launcher` | `120fps_val`（92 張，排除驗收片）：<br>`mAP50:95` **0.6058** · `bey F1` **0.941** · `launcher F1` **0.857** · `launcher Recall` **0.909** | 見下方 **68 張 Test 集實測混淆矩陣** |
 | **RF-DETR vs YOLO26 基準比較**<br>（`runs/compare.json`, 1280px） | **基準對照**（RF-DETR 勝出） | 同一批 `136` 張驗證集<br>類別：`bey`、`bey_part`、`launcher` | **RF-DETR**：`mAP50:95` **0.4926**（`bey` 0.6264 / `launcher` 0.5010 / `bey_part` 0.3505），`68.2 ms/img`<br>**YOLO26**：`mAP50:95` **0.4035**（`bey` 0.5444 / `launcher` 0.3879 / `bey_part` 0.2782），`8.3 ms/img` | 見下方 `hard-cases v2` 評估圖 |
 | **YOLO26n-Pose 4-Model Ensemble**<br>（`stadium-kp-20261130-low4x`）<br>場地 10 關鍵點定位 | **現役預設** (`weights/stadium-keypoints-20261130`) | Train **219** 張（原視角 123 + 低機位 24 張 ×4 過採樣 = 96）<br>Val **24** 張（原視角）+ **8** 張（低機位 `val_lowcam`），960px | 4 模型集成（`run` / `run_aug` / `run_s1` / `run_s2`）：<br>`mAP50(P)` 皆達 **0.9950**<br>`mAP50-95(P)` **0.9578 – 0.9950**（`run_aug` 500 epochs 達 0.9950） | **不適用**（單類別 10 關鍵點 Pose 模型，無多類別分類混淆矩陣） |
 
 ### 2. 偵測器混淆矩陣（實測輸出）
 
-| `hard-cases v2` 驗證集對比（136 張，conf `0.3` / IoU `0.5`） | `811` 基準測試集（68 張，conf `0.3` / IoU `0.5`） |
+| 現役 `colab-nano-b8x2-e100`（68 張 Test 集，conf `0.3` / IoU `0.5`） | `811` 基準測試集對照（同 68 張 Test 集，conf `0.3` / IoU `0.5`） |
 | :---: | :---: |
-| ![confusion-hardcases-v2](https://raw.githubusercontent.com/Anxin10/bxjudge/demo-verdicts/screenshots/confusion-hardcases-v2.png) | ![confusion-811-test](https://raw.githubusercontent.com/Anxin10/bxjudge/demo-verdicts/screenshots/confusion-811-test.png) |
-| `mAP50:95` 由 `0.4926` 提升至 **`0.5181`**；`launcher` 召回由 `69.6%` 提升至 **`82.1%`** | `mAP50:95 = 0.3210`；`bey` 召回 **`82.1%`**（87/106）、`launcher` 召回 `47.6%`（10/21） |
+| ![confusion-colab-nano-test](https://raw.githubusercontent.com/Anxin10/bxjudge/demo-verdicts/screenshots/confusion-colab-nano-test.png) | ![confusion-811-test](https://raw.githubusercontent.com/Anxin10/bxjudge/demo-verdicts/screenshots/confusion-811-test.png) |
+| `bey` 召回 **`83.8%`**（88/105）、`launcher` 召回提升至 **`75.0%`**（15/20） | `mAP50:95 = 0.3210`；`bey` 召回 `82.1%`（87/106）、`launcher` 召回 `47.6%`（10/21） |
+
+<details>
+<summary>展開查看 hard-cases v2 驗證集混淆矩陣（136 張，mAP50:95 0.4926 → 0.5181）</summary>
+
+![confusion-hardcases-v2](https://raw.githubusercontent.com/Anxin10/bxjudge/demo-verdicts/screenshots/confusion-hardcases-v2.png)
+
+</details>
 
 ---
 
