@@ -269,8 +269,8 @@ def render_dispatch_page() -> str:
     </div>
     <div class="preset-row controls-row">
      <span class="muted">推論模式</span>
-     <button type="button" class="preset-btn active" data-preset="stable">穩定預設（Production）</button>
-     <button type="button" class="preset-btn" data-preset="all_on">實驗全開（E1~E13）</button>
+     <button type="button" class="preset-btn" data-preset="stable">穩定預設（Production）</button>
+     <button type="button" class="preset-btn active" data-preset="all_on">實驗全開（E1~E13）</button>
     </div>
     <details id="adv-flags">
      <summary>展開進階實驗與 VLM 開關</summary>

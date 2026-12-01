@@ -391,3 +391,52 @@ def test_dispatch_page_and_js_expose_all_experiment_flags():
     for key in dp.EXPERIMENT_KEYS:
         assert f'data-flag="{key}"' in html
         assert key in js_flags
+
+
+def test_web_ui_defaults_to_all_on_preset(tmp_path):
+    from bxjudge.workbench_theme import render_dispatch_page
+
+    html = render_dispatch_page()
+    js = (Path(__file__).resolve().parents[1] / "src" / "bxjudge" / "web" / "dispatch.js").read_text(
+        encoding="utf-8"
+    )
+    assert 'class="preset-btn active" data-preset="all_on"' in html
+    assert "let activePreset = 'all_on';" in js
+    assert "applyPreset('all_on');" in js
+
+    site, id_sub, reid_sets = _make_minimal_site(tmp_path)
+    mgr = dp.DispatchManager(
+        runs_root=tmp_path / "runs",
+        local_videos_root=tmp_path / "bx_videos",
+        runner=lambda job_dir, vids, log_p, stop_ev: _fake_round_writer(job_dir, vids, log_p, stop_ev),
+        video_validator=lambda p: p.stat().st_size > 10,
+    )
+    server = ws.make_server(site, id_sub, reid_sets, 0, dispatch=mgr)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    try:
+        req = urllib.request.Request(
+            f"{base}/api/dispatch/upload?filename=default_clip.mp4&label=default",
+            data=b"0123456789abcdef" * 4,
+            headers={"Content-Type": "video/mp4", "Origin": base},
+            method="POST",
+        )
+        with urllib.request.urlopen(req) as resp:
+            created = json.loads(resp.read())
+        assert created["job"]["preset"] == "all_on"
+        assert created["job"]["flags"]["e11"] is True
+
+        stable_req = urllib.request.Request(
+            f"{base}/api/dispatch/upload?filename=stable_clip.mp4&label=stable&preset=stable",
+            data=b"0123456789abcdef" * 4,
+            headers={"Content-Type": "video/mp4", "Origin": base},
+            method="POST",
+        )
+        with urllib.request.urlopen(stable_req) as resp:
+            stable_created = json.loads(resp.read())
+        assert stable_created["job"]["preset"] == "stable"
+        assert stable_created["job"]["flags"]["e11"] is False
+    finally:
+        server.shutdown()
+        server.server_close()

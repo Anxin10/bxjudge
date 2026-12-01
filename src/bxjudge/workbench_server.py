@@ -268,7 +268,7 @@ class WorkbenchHandler(SimpleHTTPRequestHandler):
                 filename = (qs.get("filename") or [""])[0]
                 label = (qs.get("label") or [None])[0]
                 run_id = (qs.get("run_id") or [None])[0]
-                preset = (qs.get("preset") or ["stable"])[0]
+                preset = (qs.get("preset") or ["all_on"])[0]
                 finalize = (qs.get("finalize") or ["1"])[0] != "0"
                 raw_flags = (qs.get("flags") or [None])[0]
                 overrides = json.loads(raw_flags) if raw_flags else {}

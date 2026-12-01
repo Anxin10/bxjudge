@@ -14,7 +14,7 @@ const STATUS_LABEL = {
 };
 
 let activeTab = 'gdrive';
-let activePreset = 'stable';
+let activePreset = 'all_on';
 let gdriveFolderId = '';
 let gdriveFiles = [];
 let localFiles = [];
@@ -325,7 +325,7 @@ function switchTab(tab) {
 async function main() {
   document.querySelectorAll('.tab-btn').forEach((btn) => btn.addEventListener('click', () => switchTab(btn.dataset.tab)));
   document.querySelectorAll('.preset-btn').forEach((btn) => btn.addEventListener('click', () => applyPreset(btn.dataset.preset)));
-  applyPreset('stable');
+  applyPreset('all_on');
 
   $('gdrive-load').addEventListener('click', () => loadGdrive());
   $('gdrive-bookmark-add').addEventListener('click', async () => {
