@@ -3,21 +3,20 @@
 **Beyblade X 比賽影片的本機 AI 裁判系統（Local AI Referee for Beyblade X）**
 
 ![Platform](https://img.shields.io/badge/Platform-WSL2%20Ubuntu-orange?logo=ubuntu)
-![Python](https://img.shields.io/badge/Python-3.12%20(uv)-blue?logo=python)
-![Rust](https://img.shields.io/badge/Geometry-Rust%201.83%2B-black?logo=rust)
+![Python](https://img.shields.io/badge/Python-3.12%20(uv%20%2F%20Hatchling)-blue?logo=python)
 ![GPU](https://img.shields.io/badge/Inference-RTX%203090%20%2F%20CUDA-76B900?logo=nvidia)
 ![Privacy](https://img.shields.io/badge/Privacy-100%25%20Local-success)
 
-> 全流程於本機 **WSL2 Ubuntu + GPU** 執行，影片、影格、標註與模型權重皆不上傳雲端。證據不足或低信心回合一律交由人工覆核，不對不確定身分硬判 X／B。
+> 全流程於本機 **WSL2 Ubuntu + GPU** 執行，影片、影格、標註與模型權重皆不上傳雲端。證據不足、身分不明或低信心（`< 0.55`）回合一律標記 `needs_review` 交由人工覆核，不跳過覆核硬判 X／B。
 
 ---
 
 ## 核心特色
 
 - **全本機與隱私保護**：`rclone` 唯讀同步（`drive.readonly`）、本機解碼推論、本機 Ollama VLM 輔助；`data/`、`runs/`、`weights/`、`calib/`、`results/` 皆排除於 Git 之外。
-- **動態場地校準與遮罩追蹤**：支援手動校準、自動對位（`autocalib`）與關鍵點逐格追蹤，精準標定戰鬥區、Over 過界口、Xtreme 極限區與齒軌（Rail）。
-- **雙陀螺追蹤與事件判定**：結合 RF-DETR / YOLO26 偵測與雙目標追蹤、碰撞局部 re-ID、Rust 幾何引擎，判定 Spin / Over / Burst / Xtreme 終結與發射檢查。
-- **證據分層與人工覆核工作台**：低信心或遮蔽片段自動進入覆核清單（`bxjudge review` / Workbench UI），並支援隨機抽樣稽核（`audit-sample`）與門檻校正（`tune`）。
+- **動態場地校準與遮罩追蹤**：支援手動校準、自動對位（`autocalib`）與 YOLO26-pose 10 關鍵點集成逐格追蹤，精準標定戰鬥區、Over 過界口、Xtreme 極限區與齒軌（Rail）。
+- **雙陀螺追蹤與事件判定**：結合 RF-DETR / YOLO26 偵測、雙目標追蹤、碰撞局部 Re-ID 與 Python/OpenCV 幾何判定，分析 Spin / Over / Burst / Xtreme 終結與發射檢查。
+- **證據分層與人工覆核工作台**：低信心或有阻斷原因的片段自動進入覆核清單（`bxjudge review` / Workbench UI），並支援隨機抽樣稽核（`audit-sample`）與門檻校正（`tune`）。
 
 ---
 
@@ -29,20 +28,20 @@
 
 ## 演示與判例展示
 
-以下展示擷取自近期 `all_on` 測試批次（純 MP4 演示短片與完整 `metadata.json` 存放於 [`demo-verdicts`](https://github.com/Anxin10/bxjudge/tree/demo-verdicts) 分支，無 GIF）。畫面皆疊加 **場地分區遮罩**（綠：戰鬥區／橘：Over／紅：Xtreme／亮綠：Rail）、**陀螺偵測框與信心值**、**軌跡線**，以及頂部的 **場地校正與自動判決信心值 HUD**。
+以下演示短片擷取自 `web-20261130-163717-20261119` 與 `web-20261130-155002-20261119`（設定：`all_on` + 舊版場地關鍵點 `stadium-keypoints-20261112`，`review_confidence = 0.55`）。純 MP4 短片與完整 `metadata.json` 存放於 [`demo-verdicts`](https://github.com/Anxin10/bxjudge/tree/demo-verdicts) 分支（無 GIF）。畫面皆疊加 **場地分區遮罩**（綠：戰鬥區／橘：Over／紅：Xtreme／亮綠：Rail）、**陀螺偵測框與信心值**、**軌跡線**，以及頂部的 **場地校正與判決信心值 HUD**。
 
-### 1. 成功自動判決（[`success/`](https://github.com/Anxin10/bxjudge/tree/demo-verdicts/success)）
+### 1. 產出終結判決範例（[`success/`](https://github.com/Anxin10/bxjudge/tree/demo-verdicts/success)）
 
 | Xtreme 終結 (`20261119_235715` R1) | Spin 終結 (`20261119_235507` R1) |
 | :---: | :---: |
 | ![20261119_235715_r1_xtreme_B](https://raw.githubusercontent.com/Anxin10/bxjudge/demo-verdicts/screenshots/20261119_235715_r1_xtreme_B.png) | ![20261119_235507_r1_spin_B](https://raw.githubusercontent.com/Anxin10/bxjudge/demo-verdicts/screenshots/20261119_235507_r1_spin_B.png) |
-| 勝方 `B` · 判決 `0.92` · 場地 `keypoints 0.83`<br>[觀看 MP4 (`2.81s–8.31s`)](https://github.com/Anxin10/bxjudge/blob/demo-verdicts/success/20261119_235715_r1_xtreme_B.mp4) | 勝方 `B` · 判決 `0.93` · 場地 `keypoints 0.80`<br>[觀看 MP4 (`20.67s–26.17s`)](https://github.com/Anxin10/bxjudge/blob/demo-verdicts/success/20261119_235507_r1_spin_B.mp4) |
+| `163717` (`20261112` 關鍵點)：勝方 `B` · 信心 `0.92` (`needs_review=False`) · 場地 `keypoints 0.83`<br>[觀看 MP4 (`2.81s–8.31s`)](https://github.com/Anxin10/bxjudge/blob/demo-verdicts/success/20261119_235715_r1_xtreme_B.mp4) | `163717` (`20261112` 關鍵點)：勝方 `B` · 信心 `0.93` (`needs_review=True`) · 場地 `keypoints 0.80`<br>[觀看 MP4 (`20.67s–26.17s`)](https://github.com/Anxin10/bxjudge/blob/demo-verdicts/success/20261119_235507_r1_spin_B.mp4) |
 
-- 其他成功判例：
-  - [`20261119_201809_r1_over_X.mp4`](https://github.com/Anxin10/bxjudge/blob/demo-verdicts/success/20261119_201809_r1_over_X.mp4) — `over` / 勝方 `X`（判決 `0.57` · 場地 `keypoints 0.97` · `3.93s–9.43s`）
-  - [`20261119_201843_r2_spin_B.mp4`](https://github.com/Anxin10/bxjudge/blob/demo-verdicts/success/20261119_201843_r2_spin_B.mp4) — `spin` / 勝方 `B`（判決 `0.72` · 場地 `keypoints 0.98` · `7.49s–12.99s`）
+- 其他判例（`155002`，`all_on` + `20261112` 關鍵點）：
+  - [`20261119_201809_r1_over_X.mp4`](https://github.com/Anxin10/bxjudge/blob/demo-verdicts/success/20261119_201809_r1_over_X.mp4) — `over` / 勝方 `X`（信心 `0.57` · `needs_review=True` · 場地 `keypoints 0.97` · `3.93s–9.43s`）
+  - [`20261119_201843_r2_spin_B.mp4`](https://github.com/Anxin10/bxjudge/blob/demo-verdicts/success/20261119_201843_r2_spin_B.mp4) — `spin` / 勝方 `B`（信心 `0.72` · `needs_review=True` · 場地 `keypoints 0.98` · `7.49s–12.99s`）
 
-### 2. 未判定／交由人工覆核（[`failed/`](https://github.com/Anxin10/bxjudge/tree/demo-verdicts/failed)）
+### 2. 未判定／交由人工覆核範例（[`failed/`](https://github.com/Anxin10/bxjudge/tree/demo-verdicts/failed)）
 
 | 未判定範例 (`20261119_235318` R1) | 其他未判定清單 |
 | :---: | :--- |
@@ -59,7 +58,7 @@
 | 工程規模與測試 | 單一腳本／Colab 原型，**0 個測試檔** | 未公開技術文件與準確率（`UNVERIFIED`） | 模組化管線，**387 項相關領域單元測試**（校準 113 / 發射 86 / 終結 61 / 雙追蹤 48 / Re-ID 36 / 身分 30 / 時間軸 7 / 碰撞 6） |
 | 場地定位與動態追蹤 | 多為手動框選區域（如 `create_region`），無動態追焦 | 宣稱 `<10 min calibration` | 支援手動、自動對位（`autocalib`）與 YOLO26-pose 關鍵點逐格動態跟隨，含遮擋檢測（`bridged`） |
 | 雙陀螺身分與碰撞 | 無獨立身分追蹤或僅單幀 `SPINNING`/`STILL` 分類 | — | 發射器／開局錨定 + 碰撞局部 Re-ID + 身分未知區間顯式標記（不硬判 X／B） |
-| 規則、覆核與隱私 | 無人工覆核工作台與抽樣稽核；授權多數缺失 | 雲端／商業封閉產品，宣稱 `60–120 FPS capture` | 100% 本機 WSL2 執行（Rust 幾何 + YAML 規則 + 本機 Ollama VLM 備註 + Web 覆核與 `audit-sample` 稽核） |
+| 規則、覆核與隱私 | 無人工覆核工作台與抽樣稽核；授權多數缺失 | 雲端／商業封閉產品，宣稱 `60–120 FPS capture` | 100% 本機 WSL2 執行（Python/OpenCV 幾何 + YAML 規則 + 本機 Ollama VLM 備註 + Web 覆核與 `audit-sample` 稽核） |
 
 ---
 
@@ -67,51 +66,80 @@
 
 以下數據皆取自本機 `weights/selected.json`、`runs/compare.json`、`runs/stadium-kp-*` 與既有評估檔：
 
-### 1. 模型總覽、資料集大小與實測分數
+### 1. 模型總覽與資料集規模
 
 | 模型 / 用途 | 狀態 | 資料集規模與類別 | 實測指標 | 混淆矩陣 |
 | --- | --- | --- | --- | --- |
 | **RF-DETR Nano (`colab-nano-b8x2-e100`)**<br>陀螺／發射器偵測（TRT 部署） | **現役預設** (`selected.json`) | `dataset-v7-120fps-clean-20261129`<br>Train **1,087** 張（1,874 框）／Val **65** 張（109 框）／Test **68** 張（130 框）<br>類別：`bey`、`bey_part`、`launcher` | `120fps_val`（92 張，排除驗收片）：<br>`mAP50:95` **0.6058** · `bey F1` **0.941** · `launcher F1` **0.857** · `launcher Recall` **0.909** | 見下方 **68 張 Test 集實測混淆矩陣** |
-| **RF-DETR vs YOLO26 基準比較**<br>（`runs/compare.json`, 1280px） | **基準對照**（RF-DETR 勝出） | 同一批 `136` 張驗證集<br>類別：`bey`、`bey_part`、`launcher` | **RF-DETR**：`mAP50:95` **0.4926**（`bey` 0.6264 / `launcher` 0.5010 / `bey_part` 0.3505），`68.2 ms/img`<br>**YOLO26**：`mAP50:95` **0.4035**（`bey` 0.5444 / `launcher` 0.3879 / `bey_part` 0.2782），`8.3 ms/img` | 見下方 `hard-cases v2` 評估圖 |
-| **YOLO26n-Pose 4-Model Ensemble**<br>（`stadium-kp-20261130-low4x`）<br>場地 10 關鍵點定位 | **現役預設** (`weights/stadium-keypoints-20261130`) | Train **219** 張（原視角 123 + 低機位 24 張 ×4 過採樣 = 96）<br>Val **24** 張（原視角）+ **8** 張（低機位 `val_lowcam`），960px | 4 模型集成（`run` / `run_aug` / `run_s1` / `run_s2`）：<br>`mAP50(P)` 皆達 **0.9950**<br>`mAP50-95(P)` **0.9578 – 0.9950**（`run_aug` 500 epochs 達 0.9950） | **不適用**（單類別 10 關鍵點 Pose 模型，無多類別分類混淆矩陣） |
+| **RF-DETR vs YOLO26 基準比較**<br>（`runs/compare.json`, 1280px） | **基準對照**（RF-DETR 勝出） | 同一批 `136` 張驗證集<br>類別：`bey`、`bey_part`、`launcher` | **RF-DETR**：`mAP50:95` **0.4926**（`bey` 0.6264 / `launcher` 0.5010 / `bey_part` 0.3505），`68.2 ms/img`<br>**YOLO26**：`mAP50:95` **0.4035**（`bey` 0.5444 / `launcher` 0.3879 / `bey_part` 0.2782），`8.3 ms/img` | 見下方折疊區 `hard-cases v2` |
+| **YOLO26n-Pose 4-Model Ensemble**<br>（`stadium-kp-20261130-low4x`）<br>場地 10 關鍵點定位 | **現役預設** (`weights/stadium-keypoints-20261130`) | **獨立原圖 147 張**（原視角 123 + 低機位 24；低機位 4× 過採樣後訓練清單共 219 筆）<br>驗證集：原視角 `val` **24** 張 + 低機位 `val_lowcam` **8** 張，960px | 單一子模型於原視角 `val`（24 張）訓練最佳：`mAP50(P)` **0.9950**、`mAP50-95(P)` **0.9578–0.9950**<br>4 模型集成關鍵點像素誤差見下方專表 | **不適用**（單類別 10 關鍵點 Pose 模型，無多類別分類混淆矩陣） |
+
+#### 場地關鍵點模型（4 模型集成）低機位改善實測（像素誤差，越低越好）
+
+在完全相同的原視角 `val`（24 張）與低機位 `val_lowcam`（8 張）驗證影像上，比對舊版 `stadium-keypoints-20261112` 與新版 `stadium-keypoints-20261130-low4x`（皆以 4 模型集成中位數座標計算可見關鍵點歐氏誤差）：
+
+| 驗證子集 | 舊版 `20261112` (mean / median / p90) | 新版 `20261130-low4x` (mean / median / p90) | 改善幅度（mean） |
+| --- | --- | --- | --- |
+| 原視角 `val`（24 張，全檢出） | `19.58 px` / `14.78 px` / `38.12 px` | **`17.55 px`** / **`11.75 px`** / **`34.96 px`** | `-10.4%`（未退化且略改善） |
+| 低機位 `val_lowcam`（8 張，全檢出） | `59.81 px` / `56.99 px` / `107.57 px` | **`18.90 px`** / **`16.94 px`** / **`36.76 px`** | **`-68.4%`**（中位數 `-70.3%`） |
 
 ### 2. 偵測器混淆矩陣（實測輸出）
 
-| 現役 `colab-nano-b8x2-e100`（68 張 Test 集，conf `0.3` / IoU `0.5`） | `811` 基準測試集對照（同 68 張 Test 集，conf `0.3` / IoU `0.5`） |
+> **標註版本說明**：兩張圖使用相同的 68 張測試影像，但標註版本不同——舊版 `811` 基準評估於 `dataset-811-20261101`（共 **132 框**：`bey 106`、`launcher 21`、`bey_part 5`），現役 `colab-nano-b8x2-e100` 評估於 `dataset-v7-120fps-clean-20261129`（經 `relabel-v6` 修正移除 2 個框，共 **130 框**：`bey 105`、`launcher 20`、`bey_part 5`）。因分母相差 1 個 `bey` 與 1 個 `launcher`，以下並排僅供趨勢參考，非完全相同標註分母之嚴格對照。
+
+| 現役 `colab-nano-b8x2-e100`（68 張 / 130 框，conf `0.3` / IoU `0.5`） | `811` 基準對照（同 68 張 / 132 框，conf `0.3` / IoU `0.5`） |
 | :---: | :---: |
 | ![confusion-colab-nano-test](https://raw.githubusercontent.com/Anxin10/bxjudge/demo-verdicts/screenshots/confusion-colab-nano-test.png) | ![confusion-811-test](https://raw.githubusercontent.com/Anxin10/bxjudge/demo-verdicts/screenshots/confusion-811-test.png) |
-| `bey` 召回 **`83.8%`**（88/105）、`launcher` 召回提升至 **`75.0%`**（15/20） | `mAP50:95 = 0.3210`；`bey` 召回 `82.1%`（87/106）、`launcher` 召回 `47.6%`（10/21） |
+| `bey` 召回 `83.8%`（88/105）、`launcher` 召回 `75.0%`（15/20） | `mAP50:95 = 0.3210`；`bey` 召回 `82.1%`（87/106）、`launcher` 召回 `47.6%`（10/21） |
 
 <details>
-<summary>展開查看 hard-cases v2 驗證集混淆矩陣（136 張，mAP50:95 0.4926 → 0.5181）</summary>
+<summary>展開查看 hard-cases v2 驗證集混淆矩陣（同 136 張驗證集，mAP50:95 0.4926 → 0.5181）</summary>
 
 ![confusion-hardcases-v2](https://raw.githubusercontent.com/Anxin10/bxjudge/demo-verdicts/screenshots/confusion-hardcases-v2.png)
 
 </details>
 
-### 3. 20261119 批次端到端管線實測對照（`stable` vs `all_on + low4x`）
+### 3. 20261119 批次端到端管線實測（`stable` vs `all_on + low4x`）
 
-以下為同一批 `20261119`（7 支影片、8 回合）的**端到端裁判管線實測**（包含身分錨定、交會後追蹤與自動判決率；詳細逐回合 JSON 見 [`eval-20261119-summary.json`](https://github.com/Anxin10/bxjudge/blob/demo-verdicts/screenshots/eval-20261119-summary.json)）：
+> **重要區分（覆蓋率 ≠ 正確率）**：本批次（7 支影片、8 回合）**尚未建立人工真值**，因此下表呈現的是「系統產出候選勝負（`finish + winner`）的覆蓋率」與「是否觸發人工覆核（`needs_review`）」，**不代表裁判正確率**。
+>
+> **覆核觸發條件與 `235715 R1` 信心值差異說明**：系統在信心值 `< 0.55` 或存在任何非豁免阻斷／警訊原因時皆會標記 `needs_review = True`。`20261119_235715 R1` 在上方展示區（`web-20261130-163717`，`all_on` + 舊版 `20261112` 關鍵點）為 `xtreme / B`、信心 `0.92`（`needs_review=False`）；但在下方新版批次（`eval-20261201-all_on-20261119`，`all_on` + 新版 `20261130-low4x` 關鍵點）因觸發 `pocket_corner_jitter@X`，信心降為 `0.46` 並被系統標記 `needs_review=True` 送交人工覆核（並未跳過覆核自動計分）。
 
 ![eval-20261119-stable-vs-allon](https://raw.githubusercontent.com/Anxin10/bxjudge/demo-verdicts/screenshots/eval-20261119-stable-vs-allon.png)
 
-| 指標（共 8 回合） | `stable`（舊預設） | `all_on + low4x`（新預設） |
+#### 批次總覽（共 8 回合，詳細 JSON 見 [`eval-20261119-summary.json`](https://github.com/Anxin10/bxjudge/blob/demo-verdicts/screenshots/eval-20261119-summary.json)）
+
+| 指標（共 8 回合） | `stable` (`web-20261201-054416`) | `all_on + low4x` (`eval-20261201`) |
 | --- | --- | --- |
 | `identity_unanchored`（開局未錨定） | `4 / 8` | **`0 / 8`** |
-| `identity_after_merge_unknown`（交會後身分未知） | `7 / 8` | **`0 / 8`**（7 個實戰回合皆成功 `identity_relinked`） |
-| `two_bey_unassigned_identity_unknown` | `8 / 8` | **`1 / 8`**（僅剩 1.37s 起手短片段） |
-| 自動判決數（`finish` & `winner`） | `0 / 8` | **`4 / 8`**（`225642` `spin/X` `0.87`、`233524` `spin/B` `0.94`、`235507` `spin/B` `0.93`、`235715` `xtreme/B` `0.46`） |
+| `identity_after_merge_unknown`（交會後身分未知） | `7 / 8` | **`0 / 8`**（7 個實戰回合皆執行 `identity_relinked`） |
+| `two_bey_unassigned_identity_unknown` | `8 / 8` | **`1 / 8`**（僅剩 `234510 R1` 1.37s 起手短片段） |
+| 候選判決覆蓋率（同時產出 `finish` & `winner`） | `0 / 8` (0%) | **`4 / 8` (50%)** |
+| 免覆核直接通過（`needs_review = False`） | `0 / 8` | **`0 / 8`**（8 回合皆觸發人工覆核） |
+
+#### `eval-20261201-all_on-20261119` 逐回合明細（8 列）
+
+| 影片 / 回合 | 時間區間 | 系統候選判決 | 信心值 | `needs_review` | 主要送審／備註原因 | 人工真值核對 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `20261119_225642.mp4` R1 | `8.04s–30.08s` | `spin / X` | `0.87` | `True` | `id_swap_risk`, `identity_relinked`, `after_finish:calibration_geometry_missing` | 待人工核對 |
+| `20261119_233524.mp4` R1 | `1.91s–37.15s` | `spin / B` | `0.94` | `True` | `id_swap_risk`, `identity_relinked`, `identity_recovered_after_merge` | 待人工核對 |
+| `20261119_234510.mp4` R1 | `0.00s–1.37s` | 未判定 (`None`) | `0.00` | `True` | `two_bey_unassigned_identity_unknown`（起手 1.37s 短片段） | 待人工核對 |
+| `20261119_234510.mp4` R2 | `1.66s–42.39s` | 未判定 (`None`) | `0.00` | `True` | `calibration_geometry_missing`, `id_swap_risk`, `identity_relinked` | 待人工核對 |
+| `20261119_235401.mp4` R1 | `4.46s–43.36s` | 未判定 (`None`) | `0.00` | `True` | `id_swap_risk`, `calibration_relocated`, `identity_relinked` | 待人工核對 |
+| `20261119_235507.mp4` R1 | `6.11s–24.67s` | `spin / B` | `0.93` | `True` | `id_swap_risk`, `identity_relinked`, `after_finish:calibration_geometry_missing` | 待人工核對 |
+| `20261119_235650.mp4` R1 | `3.12s–11.83s` | 未判定 (`None`) | `0.00` | `True` | `calibration_geometry_missing`, `id_swap_risk`, `identity_relinked` | 待人工核對 |
+| `20261119_235715.mp4` R1 | `3.47s–6.85s` | `xtreme / B` | `0.46` | `True` | `pocket_corner_jitter@X`（低於 `0.55` 門檻）, `id_swap_risk`, `identity_relinked` | 待人工核對 |
 
 ---
 
 ## 快速開始（WSL2 Ubuntu）
 
-需具備 **Rust 1.83+** 與 C 編譯工具（`uv sync` 時會編譯幾何擴充模組）：
+本公開版本以純 Python（`pyproject.toml` 使用 **Hatchling** 建置）搭配 `uv` 管理依賴，`scripts/setup_wsl.sh` 會安裝 `ffmpeg`、`rclone`、`uv` 與 Python 並執行 `uv sync`：
 
 ```bash
 cd ~/bxjudge
-bash scripts/setup_wsl.sh      # 安裝 ffmpeg、rclone、uv、Rust 與 Python 依賴
-export PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
+bash scripts/setup_wsl.sh      # 安裝 ffmpeg、rclone、uv 與 Python 依賴（uv sync）
+export PATH="$HOME/.local/bin:$PATH"
 uv run pytest                  # 驗證環境與單元測試
 ```
 
@@ -174,7 +202,6 @@ uv run bxjudge tune results/<batch_name>
 | 路徑 | 說明 |
 | --- | --- |
 | `src/bxjudge/` | 核心裁判與工作台程式（CLI 入口 `bxjudge.cli:main`） |
-| `rust/` | Rust 幾何擴充（多邊形判定、接觸、整框入袋、軌跡速度） |
 | `config/` | 規則與門檻設定（`rules.yaml`、`thresholds.yaml`、`autocalib.yaml`、`vlm.yaml`） |
 | `tests/` | `pytest` 單元測試與合成軌跡 fixture |
 | `scripts/` | 環境建置、同步、匯出與實驗腳本 |
