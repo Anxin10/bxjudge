@@ -23,15 +23,7 @@
 
 ## 系統架構與流程
 
-```mermaid
-flowchart LR
-    A[rclone 唯讀同步<br/>~/bx/videos] --> B[場地定位與校準<br/>keypoints / autocalib]
-    B --> C[偵測與雙陀螺追蹤<br/>RF-DETR / YOLO26]
-    C --> D[回合切分與事件邏輯<br/>Rust 幾何 + YAML 規則]
-    D --> E{信心足夠且無阻斷?}
-    E -- 是 --> F[自動計分輸出]
-    E -- 否 --> G[本機 Ollama VLM 備註<br/>+ 人工覆核工作台]
-```
+![bxjudge 系統架構圖](https://raw.githubusercontent.com/Anxin10/bxjudge/demo-verdicts/screenshots/architecture.png)
 
 ---
 
@@ -55,6 +47,19 @@ flowchart LR
 | 未判定範例 (`20261119_235318` R1) | 其他未判定清單 |
 | :---: | :--- |
 | ![20261119_235318_r1_undetermined](https://raw.githubusercontent.com/Anxin10/bxjudge/demo-verdicts/screenshots/20261119_235318_r1_undetermined.png)<br>場地 `keypoints 0.96` · [觀看 MP4 (`20.00s–25.50s`)](https://github.com/Anxin10/bxjudge/blob/demo-verdicts/failed/20261119_235318_r1_undetermined.mp4) | - [`20261119_235401_r1_undetermined.mp4`](https://github.com/Anxin10/bxjudge/blob/demo-verdicts/failed/20261119_235401_r1_undetermined.mp4)（場地 `0.88` · `39.36s–44.86s`）<br>- [`20261119_235650_r1_undetermined.mp4`](https://github.com/Anxin10/bxjudge/blob/demo-verdicts/failed/20261119_235650_r1_undetermined.mp4)（場地 `0.85` · `7.83s–13.33s`）<br>- [`20261118_015548_r2_undetermined.mp4`](https://github.com/Anxin10/bxjudge/blob/demo-verdicts/failed/20261118_015548_r2_undetermined.mp4)（場地 `0.99` · `11.41s–16.91s`） |
+
+---
+
+## 競品比較與技術定位
+
+依據 [`docs/COMPETITIVE_GAP_ANALYSIS.md`](docs/COMPETITIVE_GAP_ANALYSIS.md) 對 7 個 GitHub 開源競品與商業產品 Axis 的盤點結果：
+
+| 比較項目 | 7 個開源競品（合計） | Axis（商業產品，官方宣稱） | bxjudge（本專案） |
+| --- | --- | --- | --- |
+| 工程規模與測試 | 單一腳本／Colab 原型，**0 個測試檔** | 未公開技術文件與準確率（`UNVERIFIED`） | 模組化管線，**387 項相關領域單元測試**（校準 113 / 發射 86 / 終結 61 / 雙追蹤 48 / Re-ID 36 / 身分 30 / 時間軸 7 / 碰撞 6） |
+| 場地定位與動態追蹤 | 多為手動框選區域（如 `create_region`），無動態追焦 | 宣稱 `<10 min calibration` | 支援手動、自動對位（`autocalib`）與 YOLO26-pose 關鍵點逐格動態跟隨，含遮擋檢測（`bridged`） |
+| 雙陀螺身分與碰撞 | 無獨立身分追蹤或僅單幀 `SPINNING`/`STILL` 分類 | — | 發射器／開局錨定 + 碰撞局部 Re-ID + 身分未知區間顯式標記（不硬判 X／B） |
+| 規則、覆核與隱私 | 無人工覆核工作台與抽樣稽核；授權多數缺失 | 雲端／商業封閉產品，宣稱 `60–120 FPS capture` | 100% 本機 WSL2 執行（Rust 幾何 + YAML 規則 + 本機 Ollama VLM 備註 + Web 覆核與 `audit-sample` 稽核） |
 
 ---
 
