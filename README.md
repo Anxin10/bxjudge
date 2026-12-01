@@ -51,14 +51,33 @@
 
 ## 競品比較與技術定位
 
-依據 [`docs/COMPETITIVE_GAP_ANALYSIS.md`](docs/COMPETITIVE_GAP_ANALYSIS.md) 對 7 個 GitHub 開源競品與商業產品 Axis 的盤點結果：
+依據 [`docs/COMPETITIVE_GAP_ANALYSIS.md`](docs/COMPETITIVE_GAP_ANALYSIS.md) 對 7 個 GitHub 開源競品（唯讀原始碼查核）與商業產品 Axis 的逐項盤點結果：
 
-| 比較項目 | 7 個開源競品（合計） | Axis（商業產品，官方宣稱） | bxjudge（本專案） |
-| --- | --- | --- | --- |
-| 工程規模與測試 | 單一腳本／Colab 原型，**0 個測試檔** | 未公開技術文件與準確率（`UNVERIFIED`） | 模組化管線，**387 項相關領域單元測試**（校準 113 / 發射 86 / 終結 61 / 雙追蹤 48 / Re-ID 36 / 身分 30 / 時間軸 7 / 碰撞 6） |
-| 場地定位與動態追蹤 | 多為手動框選區域（如 `create_region`），無動態追焦 | 宣稱 `<10 min calibration` | 支援手動、自動對位（`autocalib`）與 YOLO26-pose 關鍵點逐格動態跟隨，含遮擋檢測（`bridged`） |
-| 雙陀螺身分與碰撞 | 無獨立身分追蹤或僅單幀 `SPINNING`/`STILL` 分類 | — | 發射器／開局錨定 + 碰撞局部 Re-ID + 身分未知區間顯式標記（不硬判 X／B） |
-| 規則、覆核與隱私 | 無人工覆核工作台與抽樣稽核；授權多數缺失 | 雲端／商業封閉產品，宣稱 `60–120 FPS capture` | 100% 本機 WSL2 執行（Python/OpenCV 幾何 + YAML 規則 + 本機 Ollama VLM 備註 + Web 覆核與 `audit-sample` 稽核） |
+### 1. 逐專案能力與數據對照表
+
+| 專案 | 偵測模型與類別 | 場地定位與動態校準 | 追蹤與身分隔離 | 停轉與終結判定 | 測試數 | 覆核與本機隱私 |
+| --- | --- | --- | --- | --- | :---: | --- |
+| **bxjudge（本專案）** | **RF-DETR Nano（TRT 單幀 `13.84 ms` / `72 FPS`）** + YOLO26 備援；`bey` / `bey_part` / `launcher` | **手動 + `autocalib` + YOLO26-pose 10 關鍵點逐格動態跟隨**（含遮擋偵測 `bridged`） | **`entity_id` 與 `native_id` 獨立**、發射器錨定、碰撞局部 Re-ID、顯式標記 `identity_unknown` | **Spin / Over / Burst / Xtreme**；跨 `30/60/120/240 fps` 物理時間門檻一致 | **387**（核心領域；全庫 **1,978+**） | **100% 本機**；Web 覆核工作台 + Ollama VLM 備註 + `audit-sample` 稽核 |
+| `Trafitto/open-beybladex-ar-core` | Hough 圓 + 輪廓（HSV CLAHE） | 一次性 ROI / Hough 參考對位，無動態追焦 | 自製 Kalman + 圓弧預測 + 中心色相配對 | **無**（AR 特效系統，不判勝負） | `0` | 無覆核／無 LICENSE |
+| `Efradgalio/Beyblade-Battle-Video-Analysis-System` | YOLO11（`beyblade` / `broken beyblade`） | 無動態場地校準 | BoT-SORT 直接當玩家（`assign_stable_id`） | 固定 30 幀位移；原始碼註明停轉「not yet implemented」 | `0` | 無覆核／無 LICENSE |
+| `ds-raw/BeybladeDetection` | YOLO（`Beyblade` / `hand`） | 無動態場地校準 | BoT-SORT 直接當玩家 | 框內 `absdiff` 平均 `< 1` 判停（無跨 fps 換算） | `0` | 無覆核／無 LICENSE |
+| `ihsanabdulhakim/beyblade-battle-tracking` | YOLO（`'0'` / `'1'` / `'2'`） | 無動態場地校準 | Ultralytics 預設追蹤 | 位置差 `< 1` 且外觀差 `< 0.2` 判先停者輸 | `0` | 無覆核／無 LICENSE |
+| `AndreaBContarini/Computer_Vision_Beyblade` | YOLOv8（`SPINNING` / `STILL` 單幀分類） | 無動態場地校準 | `filterpy` Kalman + 顏色配對 | 僅依單幀分類類別 + 生命值條 | `0` | 無覆核／無 LICENSE |
+| `ammarmuflih/AssistX_Assessment` | YOLO11 / v8（`Beyblade`） | 無動態場地校準 | ByteTrack | Laplacian 變異數 `< 5500` 連續固定 6 幀（無碰撞偵測） | `0` | 無覆核／無 LICENSE |
+| `RaffelRavionaldo/Beyblade-Battle` | YOLOv8 | 手動框選 `create_region`（一次性） | BoT-SORT | `check_spin_status`（notebook 腳本） | `0` | 無覆核／無 LICENSE |
+| **Axis (`inertia.cx`)** *(商業產品)* | 未公開 | 宣稱 `<10 min calibration`（`UNVERIFIED`） | 未公開 | 宣稱 Spin / KO / Burst / Extreme（無公開準確率） | 未公開 | 封閉商業產品（技術細節 `UNVERIFIED`） |
+
+### 2. bxjudge 核心優勢摘要
+
+| 優勢維度 | 具體數據與機制說明 |
+| --- | --- |
+| **工程與測試覆蓋率** | 7 個開源競品合計 **0 個測試檔**；bxjudge 具備 **387 項裁判核心測試**（校準 113 / 發射 86 / 終結 61 / 雙追蹤 48 / Re-ID 36 / 身分 30 / 時間軸 7 / 碰撞 6），全庫逾 **1,978 項 pytest**。 |
+| **不硬判的證據安全邊界** | 競品普遍將追蹤器 ID 直接當成選手；bxjudge 將 `entity_id` 與 `native_id` 解耦，身分不明、幾何缺損或低信心（`< 0.55`）一律標記 `needs_review` 交由人工覆核。 |
+| **跨幀率物理時間一致性** | 競品多採寫死格數（如 6 幀、30 幀），換成 120/240 fps 高速攝影即失效；bxjudge 透過 `timebase.py` 以物理毫秒換算門檻。 |
+| **動態場地追焦與低機位適應** | 具備手動、自動對位與 YOLO26-pose 10 關鍵點 4 模型集成，低機位驗證集像素誤差由 `59.81 px` 降至 **`18.90 px`（-68.4%）**，並主動偵測遮擋（`bridged`）。 |
+| **端到端本機閉環** | 從 `rclone` 唯讀同步、TRT 推論（`72 FPS`）、本機 Ollama VLM 備註（永不覆蓋勝負）到 Web 覆核與 `audit-sample` 抽樣稽核，全部在 WSL2 本機完成。 |
+
+> **備註**：未直接載入開源競品 `.pt` 權重於同一測試集跑分，原因為各競品類別定義不相容（例如 `SPINNING/STILL`、`hand`、`broken beyblade`）且 Ultralytics `.pt` 反序列化存在執行來源不明程式碼之安全風險（詳見 `docs/COMPETITIVE_GAP_ANALYSIS.md` §1.12）。
 
 ---
 
