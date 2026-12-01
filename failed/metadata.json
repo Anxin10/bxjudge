@@ -4,8 +4,6 @@
     "source_run": "web-20261130-163717-20261119",
     "video": "20261119_235318.mp4",
     "round": 1,
-    "t_launch_s": 4.65,
-    "t_end_s": 24.0,
     "clip_window_s": [
       20.0,
       25.5
@@ -13,37 +11,25 @@
     "finish": null,
     "winner": null,
     "confidence": 0.0,
-    "needs_review": true,
-    "review_reasons": [
+    "stadium_calibration": {
+      "id": "4e49740bf328cfaf",
+      "kind": "keypoints",
+      "score": 0.9560723514211886
+    },
+    "blocking_reasons": [
       "landing_timing_unknown@X:606",
       "landing_observation_incomplete@X",
-      "launch_timing_unknown@B",
-      "track_evidence_gap@X",
-      "exit_returned@X",
-      "track_evidence_gap@B",
-      "exit_returned@B",
-      "after_finish:track_lost@X",
-      "id_swap_risk",
       "calibration_geometry_missing",
       "B_stop_reversed",
-      "geometry_window_from_battle_start@563",
-      "calibration_relocated",
-      "launch_release_unobserved@3",
-      "launch_release_unobserved@5",
-      "two_bey_tracking_requires_review",
-      "identity_relinked",
-      "two_bey_unassigned_observations",
       "finish_candidate_voided:spin:B:2669"
     ],
-    "size_mb": 4.85
+    "size_mb": 6.19
   },
   {
     "clip": "20261119_235401_r1_undetermined.mp4",
     "source_run": "web-20261130-163717-20261119",
     "video": "20261119_235401.mp4",
     "round": 1,
-    "t_launch_s": 4.47,
-    "t_end_s": 43.36,
     "clip_window_s": [
       39.36,
       44.86
@@ -51,33 +37,25 @@
     "finish": null,
     "winner": null,
     "confidence": 0.0,
-    "needs_review": true,
-    "review_reasons": [
-      "launch_timing_unknown@X",
-      "launch_timing_unknown@B",
+    "stadium_calibration": {
+      "id": "956c423b53b923eb",
+      "kind": "keypoints",
+      "score": 0.8825
+    },
+    "blocking_reasons": [
       "track_evidence_gap@X",
-      "track_evidence_gap@B",
       "pocket_entry_unconfirmed@B",
       "track_lost@X",
       "finish_unknown",
-      "id_swap_risk",
-      "calibration_geometry_missing",
-      "geometry_window_from_battle_start@537",
-      "launch_release_unobserved@2",
-      "launch_release_unobserved@10",
-      "two_bey_tracking_requires_review",
-      "identity_relinked",
-      "two_bey_unassigned_observations"
+      "calibration_geometry_missing"
     ],
-    "size_mb": 3.8
+    "size_mb": 4.75
   },
   {
     "clip": "20261119_235650_r1_undetermined.mp4",
     "source_run": "web-20261130-163717-20261119",
     "video": "20261119_235650.mp4",
     "round": 1,
-    "t_launch_s": 3.12,
-    "t_end_s": 11.83,
     "clip_window_s": [
       7.83,
       13.33
@@ -85,35 +63,24 @@
     "finish": null,
     "winner": null,
     "confidence": 0.0,
-    "needs_review": true,
-    "review_reasons": [
-      "launch_timing_unknown@X",
+    "stadium_calibration": {
+      "id": "3fc8858b27807bf6",
+      "kind": "keypoints",
+      "score": 0.8542857142857143
+    },
+    "blocking_reasons": [
       "pocket_corner_jitter@B",
-      "track_evidence_gap@X",
-      "track_evidence_gap@B",
-      "after_finish:pocket_entry_unconfirmed@B",
-      "after_finish:stop_evidence_missing@B",
-      "id_swap_risk",
       "calibration_geometry_missing",
       "B_stop_reversed",
-      "geometry_window_from_battle_start@407",
-      "calibration_relocated",
-      "launch_release_unobserved@11",
-      "two_bey_tracking_requires_review",
-      "identity_inferred_from_observed_pair",
-      "identity_relinked",
-      "two_bey_unassigned_observations",
       "finish_candidate_voided:over:B:1019"
     ],
-    "size_mb": 6.6
+    "size_mb": 7.93
   },
   {
     "clip": "20261118_015548_r2_undetermined.mp4",
     "source_run": "web-20261130-155002-20261119",
     "video": "20261118_015548.mp4",
     "round": 2,
-    "t_launch_s": 5.42,
-    "t_end_s": 15.41,
     "clip_window_s": [
       11.41,
       16.91
@@ -121,11 +88,14 @@
     "finish": null,
     "winner": null,
     "confidence": 0.0,
-    "needs_review": true,
-    "review_reasons": [
+    "stadium_calibration": {
+      "id": "cef9aed17b492a99",
+      "kind": "keypoints",
+      "score": 0.99
+    },
+    "blocking_reasons": [
       "landing_timing_unknown@X:1427",
       "landing_observation_incomplete@X",
-      "launch_timing_unknown@B",
       "stadium_motion_unknown@camera_handheld",
       "track_evidence_gap@X",
       "track_evidence_gap@B",
@@ -133,18 +103,10 @@
       "stop_evidence_missing@X",
       "track_lost@B",
       "finish_unknown",
-      "id_swap_risk",
       "calibration_geometry_missing",
       "X_stop_reversed",
-      "camera_handheld",
-      "geometry_window_from_battle_start@649",
-      "calibration_relocated",
-      "launch_release_unobserved@10",
-      "two_bey_tracking_requires_review",
-      "identity_inferred_from_observed_pair",
-      "identity_relinked",
-      "two_bey_unassigned_observations"
+      "camera_handheld"
     ],
-    "size_mb": 9.02
+    "size_mb": 10.25
   }
 ]
