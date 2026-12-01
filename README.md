@@ -89,6 +89,19 @@
 
 </details>
 
+### 3. 20261119 批次端到端管線實測對照（`stable` vs `all_on + low4x`）
+
+以下為同一批 `20261119`（7 支影片、8 回合）的**端到端裁判管線實測**（包含身分錨定、交會後追蹤與自動判決率；詳細逐回合 JSON 見 [`eval-20261119-summary.json`](https://github.com/Anxin10/bxjudge/blob/demo-verdicts/screenshots/eval-20261119-summary.json)）：
+
+![eval-20261119-stable-vs-allon](https://raw.githubusercontent.com/Anxin10/bxjudge/demo-verdicts/screenshots/eval-20261119-stable-vs-allon.png)
+
+| 指標（共 8 回合） | `stable`（舊預設） | `all_on + low4x`（新預設） |
+| --- | --- | --- |
+| `identity_unanchored`（開局未錨定） | `4 / 8` | **`0 / 8`** |
+| `identity_after_merge_unknown`（交會後身分未知） | `7 / 8` | **`0 / 8`**（7 個實戰回合皆成功 `identity_relinked`） |
+| `two_bey_unassigned_identity_unknown` | `8 / 8` | **`1 / 8`**（僅剩 1.37s 起手短片段） |
+| 自動判決數（`finish` & `winner`） | `0 / 8` | **`4 / 8`**（`225642` `spin/X` `0.87`、`233524` `spin/B` `0.94`、`235507` `spin/B` `0.93`、`235715` `xtreme/B` `0.46`） |
+
 ---
 
 ## 快速開始（WSL2 Ubuntu）
