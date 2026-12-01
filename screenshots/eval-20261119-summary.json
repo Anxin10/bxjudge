@@ -1,0 +1,117 @@
+{
+  "batch": "20261119 (7 videos, 8 rounds)",
+  "stable_run": {
+    "run": "web-20261201-054416-20261119",
+    "total_rounds": 8,
+    "identity_unanchored": 4,
+    "identity_after_merge_unknown": 7,
+    "two_bey_unassigned_identity_unknown": 8,
+    "auto_verdicts": 0
+  },
+  "all_on_low4x_run": {
+    "run": "eval-20261201-all_on-20261119",
+    "total_rounds": 8,
+    "identity_unanchored": 0,
+    "identity_after_merge_unknown": 0,
+    "two_bey_unassigned_identity_unknown": 1,
+    "auto_verdicts": 4
+  },
+  "rounds": [
+    {
+      "video": "20261119_225642.mp4",
+      "round": 1,
+      "t_launch": 8.04,
+      "t_end": 30.08,
+      "finish": "spin",
+      "winner": "X",
+      "confidence": 0.871,
+      "identity_relinked": true,
+      "identity_unanchored": false,
+      "identity_after_merge_unknown": false
+    },
+    {
+      "video": "20261119_233524.mp4",
+      "round": 1,
+      "t_launch": 1.91,
+      "t_end": 37.15,
+      "finish": "spin",
+      "winner": "B",
+      "confidence": 0.943,
+      "identity_relinked": true,
+      "identity_unanchored": false,
+      "identity_after_merge_unknown": false
+    },
+    {
+      "video": "20261119_234510.mp4",
+      "round": 1,
+      "t_launch": 0.0,
+      "t_end": 1.37,
+      "finish": null,
+      "winner": null,
+      "confidence": 0.0,
+      "identity_relinked": false,
+      "identity_unanchored": false,
+      "identity_after_merge_unknown": false
+    },
+    {
+      "video": "20261119_234510.mp4",
+      "round": 2,
+      "t_launch": 1.66,
+      "t_end": 42.39,
+      "finish": null,
+      "winner": null,
+      "confidence": 0.0,
+      "identity_relinked": true,
+      "identity_unanchored": false,
+      "identity_after_merge_unknown": false
+    },
+    {
+      "video": "20261119_235401.mp4",
+      "round": 1,
+      "t_launch": 4.46,
+      "t_end": 43.36,
+      "finish": null,
+      "winner": null,
+      "confidence": 0.0,
+      "identity_relinked": true,
+      "identity_unanchored": false,
+      "identity_after_merge_unknown": false
+    },
+    {
+      "video": "20261119_235507.mp4",
+      "round": 1,
+      "t_launch": 6.11,
+      "t_end": 24.67,
+      "finish": "spin",
+      "winner": "B",
+      "confidence": 0.931,
+      "identity_relinked": true,
+      "identity_unanchored": false,
+      "identity_after_merge_unknown": false
+    },
+    {
+      "video": "20261119_235650.mp4",
+      "round": 1,
+      "t_launch": 3.12,
+      "t_end": 11.83,
+      "finish": null,
+      "winner": null,
+      "confidence": 0.0,
+      "identity_relinked": true,
+      "identity_unanchored": false,
+      "identity_after_merge_unknown": false
+    },
+    {
+      "video": "20261119_235715.mp4",
+      "round": 1,
+      "t_launch": 3.47,
+      "t_end": 6.85,
+      "finish": "xtreme",
+      "winner": "B",
+      "confidence": 0.462,
+      "identity_relinked": true,
+      "identity_unanchored": false,
+      "identity_after_merge_unknown": false
+    }
+  ]
+}
